@@ -23,7 +23,7 @@ const SRC = join(ROOT, 'src');
 const DIST = join(ROOT, 'dist');
 const DATA_FILE = process.env.LISTINGS_FILE ? resolve(process.cwd(), process.env.LISTINGS_FILE) : join(ROOT, 'data/listings.json');
 
-const SITE_URL = 'https://chocolatenearyou.com';
+const SITE_URL = 'https://www.chocolatenearyou.com';
 const SITE_NAME = 'Chocolate Near You';
 const CONTACT_EMAIL = 'hello@chocolatenearyou.com';
 const SOCIAL = {

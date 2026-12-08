@@ -14,7 +14,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DIST = resolve(dirname(fileURLToPath(import.meta.url)), '../dist');
-const SITE = 'https://chocolatenearyou.com';
+const SITE = 'https://www.chocolatenearyou.com';
 const errors = [];
 const warn = [];
 
