@@ -37,7 +37,7 @@ const report = { started: new Date().toISOString(), tried: 0, website: 0, logo: 
 const bump = (k) => { report.errors[k] = (report.errors[k] || 0) + 1; };
 
 // Pages that are not the shop's own site, or that do not serve a usable image.
-const SKIP_SITE_HOSTS = /(^|\.)(facebook\.com|instagram\.com|yelp\.com|google\.[a-z.]+|goo\.gl|linktr\.ee|doordash\.com|ubereats\.com|grubhub\.com|tiktok\.com|twitter\.com|x\.com|walmart\.com|target\.com|amazon\.com|tripadvisor\.com|mapquest\.com|business\.site)$/i;
+const SKIP_SITE_HOSTS = /(^|\.)(youtube\.com|youtu\.be|ueni\.com|westfield\.com|simon\.com|disney\.go\.com|valleyfair\.com|sixflags\.com|bywoops\.com|[a-z-]*farmersmarket[a-z-]*\.com|facebook\.com|instagram\.com|yelp\.com|google\.[a-z.]+|goo\.gl|linktr\.ee|doordash\.com|ubereats\.com|grubhub\.com|tiktok\.com|twitter\.com|x\.com|walmart\.com|target\.com|amazon\.com|tripadvisor\.com|mapquest\.com|business\.site)$/i;
 
 async function fetchHead(url) {
   const res = await fetch(url, { headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml', 'accept-language': 'en-US,en;q=0.9' }, redirect: 'follow', signal: AbortSignal.timeout(15000) });
@@ -76,12 +76,24 @@ function metaContent(html, names) {
 }
 const abs = (u, base) => { try { const x = new URL(u, base); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
 
+// Outscraper stores some links with the query string escaped ("/%3Futm_source%3D..."),
+// which 404s. Turn those back into the real address and drop tracking tags.
+function cleanUrl(raw) {
+  let u = String(raw || '').trim();
+  if (/%3F|%3D|%26/i.test(u)) u = u.replace(/%3F/gi, '?').replace(/%3D/gi, '=').replace(/%26/gi, '&').replace(/%25/g, '%');
+  try {
+    const x = new URL(u);
+    for (const k of [...x.searchParams.keys()]) if (/^(utm_|fbclid|gclid|y_source)/i.test(k)) x.searchParams.delete(k);
+    x.hash = '';
+    return x.href;
+  } catch { return u; }
+}
 async function siteImages(l) {
   let host;
   try { host = new URL(l.website).hostname; } catch { bump('bad website url'); return null; }
   if (SKIP_SITE_HOSTS.test(host)) { bump('website is a social or marketplace page'); return null; }
   let page;
-  try { page = await fetchHead(l.website); } catch (e) { bump(`site ${e.status || e.name || e.message}`); return null; }
+  try { page = await fetchHead(cleanUrl(l.website)); } catch (e) { bump(`site ${e.status || e.name || e.message}`); return null; }
   const { html, url: base } = page;
   // An expired domain now showing a gambling or parked page is not the shop.
   const head = `${html.match(/<title[^>]*>([^<]*)/i)?.[1] || ''} ${metaContent(html, ['og:title', 'og:description', 'description']) || ''}`;
@@ -166,7 +178,7 @@ async function one(l) {
   const s = await siteImages(l);
   const own = s && await tryImages(l, s);
   if (own) return own;
-  for (const root of rootsOf(l.website)) {
+  for (const root of rootsOf(cleanUrl(l.website))) {
     if (!rootCache.has(root)) rootCache.set(root, siteImages({ ...l, website: root }));
     const rs = await rootCache.get(root);
     const r = rs && await tryImages(l, rs);
@@ -174,28 +186,6 @@ async function one(l) {
   }
   return null;
 }
-async function oldOne(l) {
-  const s = null;
-  if (!s) return null;
-  const logoQueue = [...s.logos];
-  // Seasonal sale banners go stale, so those sites get their logo instead.
-  if (s.share && /(promo|sale|discount|offer|coupon|valentine|christmas|holiday|black-?friday|cyber|banner|hero-?slide|percent|%25)/i.test(s.share)) { bump('share image is a promo banner'); s.share = null; }
-  if (s.share) {
-    try {
-      const { buf, meta } = await fetchImage(s.share, s.base);
-      if (looksLikePhoto(meta)) { await savePhoto(l, buf); if (await isFlat(outFile(l))) throw new Error('blank'); return { kind: 'photo', source: 'website', from: new URL(s.share).hostname }; }
-      logoQueue.unshift(s.share);
-    } catch (e) { bump(`share image ${e.message}`); }
-  }
-  for (const u of logoQueue.slice(0, 4)) {
-    try {
-      const { buf, meta } = await fetchImage(u, s.base);
-      if (meta.format === 'svg' || (meta.width >= 96 && meta.height >= 48)) { await saveLogo(l, buf); if (await isFlat(outFile(l))) throw new Error('blank'); return { kind: 'logo', source: 'logo', from: new URL(u).hostname }; }
-    } catch (e) { bump(`logo image ${e.message}`); }
-  }
-  return null;
-}
-
 let todo = listings.filter((l) => !photos[l.placeId] || !existsSync(join(OUT_DIR, `${l.placeId}.webp`)));
 if (LIMIT) todo = todo.slice(0, LIMIT);
 console.log(`${listings.length} listings, ${todo.length} to try`);
