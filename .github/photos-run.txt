@@ -1,2 +1,2 @@
-LIMIT=40
-# run 2
+LIMIT=0
+# full run
