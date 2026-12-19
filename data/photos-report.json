@@ -1,0 +1,20 @@
+{
+  "started": "2026-12-19T02:20:09.721Z",
+  "tried": 40,
+  "website": 12,
+  "logo": 8,
+  "none": 20,
+  "noWebsite": 5,
+  "errors": {
+    "site TypeError": 1,
+    "site 404": 3,
+    "website is a social or marketplace page": 2,
+    "share image HTTP 404": 1,
+    "site 403": 2,
+    "logo image fetch failed": 1,
+    "share image Input buffer has corrupt header: glib: XML parse error: Error domain 1 code 68 on line 1 column 2 of data: StartTag: invalid element name": 1,
+    "site 406": 1
+  },
+  "finished": "2026-12-19T02:20:13.505Z",
+  "stored": 20
+}
