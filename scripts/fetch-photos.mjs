@@ -131,10 +131,51 @@ async function saveLogo(l, buf) {
 }
 const looksLikePhoto = (m) => m.format !== 'svg' && m.width >= 400 && m.height >= 200 && m.width / m.height < 3.2;
 
+// When a shop's own page (often a chain's store-locator page) gives nothing,
+// try its brand's home page: the site root, then the main domain's root.
+const rootCache = new Map();
+function rootsOf(website) {
+  try {
+    const u = new URL(website);
+    const labels = u.hostname.replace(/^www\./, '').split('.');
+    const roots = [`${u.protocol}//${u.hostname}/`];
+    if (labels.length > 2 && !/^(co|com|org|net)$/.test(labels.at(-2))) roots.push(`https://www.${labels.slice(-2).join('.')}/`);
+    return roots.filter((r) => r.replace(/\/$/, '') !== website.replace(/\/$/, ''));
+  } catch { return []; }
+}
+async function tryImages(l, s) {
+  const logoQueue = [...s.logos];
+  if (s.share) {
+    try {
+      const { buf, meta } = await fetchImage(s.share, s.base);
+      if (looksLikePhoto(meta)) { await savePhoto(l, buf); if (await isFlat(outFile(l))) throw new Error('blank'); return { kind: 'photo', source: 'website', from: new URL(s.share).hostname }; }
+      logoQueue.unshift(s.share);
+    } catch (e) { bump(`share image ${e.message}`); }
+  }
+  for (const u of logoQueue.slice(0, 4)) {
+    try {
+      const { buf, meta } = await fetchImage(u, s.base);
+      if (meta.format === 'svg' || (meta.width >= 96 && meta.height >= 48)) { await saveLogo(l, buf); if (await isFlat(outFile(l))) throw new Error('blank'); return { kind: 'logo', source: 'logo', from: new URL(u).hostname }; }
+    } catch (e) { bump(`logo image ${e.message}`); }
+  }
+  return null;
+}
 async function one(l) {
   report.tried++;
   if (!l.website) { report.noWebsite++; return null; }
   const s = await siteImages(l);
+  const own = s && await tryImages(l, s);
+  if (own) return own;
+  for (const root of rootsOf(l.website)) {
+    if (!rootCache.has(root)) rootCache.set(root, siteImages({ ...l, website: root }));
+    const rs = await rootCache.get(root);
+    const r = rs && await tryImages(l, rs);
+    if (r) return { ...r, viaHome: true };
+  }
+  return null;
+}
+async function oldOne(l) {
+  const s = null;
   if (!s) return null;
   const logoQueue = [...s.logos];
   // Seasonal sale banners go stale, so those sites get their logo instead.
