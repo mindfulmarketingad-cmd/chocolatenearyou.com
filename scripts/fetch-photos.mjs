@@ -101,8 +101,16 @@ async function siteImages(l) {
   };
 }
 
+// Share images are often banners with text or a logo in them, so the whole
+// image is kept (no cropping) over a blurred, darkened copy of itself.
 async function savePhoto(l, buf) {
-  await sharp(buf).rotate().resize(W, H, { fit: 'cover', position: 'attention' }).webp({ quality: 68 }).toFile(join(OUT_DIR, `${l.placeId}.webp`));
+  const src = await sharp(buf).rotate().png().toBuffer();
+  const meta = await sharp(src).metadata();
+  const fits = Math.abs(meta.width / meta.height - W / H) < 0.08;
+  if (fits) { await sharp(src).resize(W, H, { fit: 'cover' }).webp({ quality: 68 }).toFile(join(OUT_DIR, `${l.placeId}.webp`)); return; }
+  const bg = await sharp(src).resize(W, H, { fit: 'cover' }).blur(24).modulate({ brightness: 0.8 }).png().toBuffer();
+  const fg = await sharp(src).resize(W, H, { fit: 'inside' }).png().toBuffer();
+  await sharp(bg).composite([{ input: fg, gravity: 'center' }]).webp({ quality: 68 }).toFile(join(OUT_DIR, `${l.placeId}.webp`));
 }
 async function saveLogo(l, buf) {
   const logo = await sharp(buf, { density: 300 }).resize(420, 240, { fit: 'inside' }).png().toBuffer();
@@ -117,6 +125,8 @@ async function one(l) {
   const s = await siteImages(l);
   if (!s) return null;
   const logoQueue = [...s.logos];
+  // Seasonal sale banners go stale, so those sites get their logo instead.
+  if (s.share && /(promo|sale|discount|offer|coupon|valentine|christmas|holiday|black-?friday|cyber|banner|hero-?slide|percent|%25)/i.test(s.share)) { bump('share image is a promo banner'); s.share = null; }
   if (s.share) {
     try {
       const { buf, meta } = await fetchImage(s.share, s.base);
