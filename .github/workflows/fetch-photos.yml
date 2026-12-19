@@ -1,0 +1,31 @@
+name: Fetch listing photos
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/chocolate-photos']
+    paths: ['scripts/fetch-photos.mjs', '.github/workflows/fetch-photos.yml', '.github/photos-run.txt']
+permissions:
+  contents: write
+concurrency:
+  group: fetch-photos
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock sharp@0.33.5
+      - name: Fetch photos from shop websites
+        run: LIMIT=$(grep -o 'LIMIT=[0-9]*' .github/photos-run.txt | cut -d= -f2) node scripts/fetch-photos.mjs
+      - name: Commit images
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/assets/img/shops data/photos.json data/photos-report.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Store listing images from shop websites"
+          for i in 1 2 3; do git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break; sleep 5; done
