@@ -66,6 +66,15 @@ const RANK_PRIOR_REVIEWS = 25;
 /* ----------------------------------------------------------------- inputs */
 
 const data = JSON.parse(readFileSync(DATA_FILE, 'utf8'));
+// Images stored in the repo (scripts/fetch-photos.mjs): the shop's own share
+// image or logo, keyed by Google place id. They never expire, so they win over
+// the export's signed Google photo URL.
+const PHOTO_MAP_FILE = join(ROOT, 'data/photos.json');
+const PHOTO_MAP = existsSync(PHOTO_MAP_FILE) ? JSON.parse(readFileSync(PHOTO_MAP_FILE, 'utf8')) : {};
+const storedPhoto = (l) => {
+  const p = l && l.placeId && PHOTO_MAP[l.placeId];
+  return p && existsSync(join(SRC, p.file.replace(/^\//, ''))) ? p : null;
+};
 const listings = (data.listings || []).filter((l) => l.state && l.city && l.name);
 for (const l of listings) l.name = stripEmoji(l.name);
 const faqs = JSON.parse(readFileSync(join(SRC, 'data/faqs.json'), 'utf8'));
@@ -279,12 +288,19 @@ const fallbackImageFor = (l) => FALLBACK_IMAGES[seededHash(l.slug || l.name || '
 
 let expiredPhotoCount = 0;
 function usablePhoto(l) {
+  const stored = storedPhoto(l);
+  if (stored) return stored.file;
   if (!l.photo) return null;
   const fetched = Date.parse(l.photoFetchedAt || data.exportedAt || data.importedAt || '');
   if (!Number.isFinite(fetched) || (NOW - fetched) / 86400000 > PHOTO_MAX_AGE_DAYS) return null;
   return l.photo;
 }
 for (const l of listings) if (l.photo && !usablePhoto(l)) expiredPhotoCount++;
+const isLogo = (l) => storedPhoto(l)?.kind === 'logo';
+/** A real picture of the shop or its products (not a logo card), for
+ *  featured images and full-bleed backgrounds. */
+const scenePhoto = (l) => (l && !isLogo(l) ? usablePhoto(l) : null);
+const absUrl = (u) => (u && u.startsWith('/') ? SITE_URL + u : u);
 
 function resizedPhotoUrl(url, { width, height }) {
   if (!url.includes('googleusercontent.com')) return url;
@@ -302,8 +318,9 @@ function listingImage(l, size = 'card', { eager = false } = {}) {
   const srcset = photo && photo.includes('googleusercontent.com') && size !== 'hero'
     ? ` srcset="${attr(src)} 1x, ${attr(resizedPhotoUrl(photo, { width: preset.width * 2, height: preset.height * 2 }))} 2x"`
     : '';
-  const altText = photo ? `${l.name} in ${l.city}, ${l.stateCode}` : `Illustration standing in for a photo of ${l.name}`;
-  return `<img src="${attr(src)}"${srcset} alt="${attr(altText)}" width="${preset.width}" height="${preset.height}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"${photo ? ` referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${fallback}';this.alt='';"` : ''}>`;
+  const altText = !photo ? `Illustration standing in for a photo of ${l.name}` : isLogo(l) ? `${l.name} logo` : `${l.name} in ${l.city}, ${l.stateCode}`;
+  const remote = photo && /^https?:/.test(photo);
+  return `<img src="${attr(src)}"${srcset} alt="${attr(altText)}" width="${preset.width}" height="${preset.height}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"${remote ? ` referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${fallback}';this.alt='';"` : ''}>`;
 }
 
 /* ------------------------------------------------------- featured images
@@ -313,11 +330,11 @@ function listingImage(l, size = 'card', { eager = false } = {}) {
    photo is usable the local illustration stands in. */
 
 function photoListing(items) {
-  return items.find((l) => usablePhoto(l)) || null;
+  return items.find((l) => scenePhoto(l)) || null;
 }
 let photoPool = null;
 function poolListing(seed) {
-  if (!photoPool) photoPool = rankListings(listings.filter((l) => usablePhoto(l) && !l.sample)).slice(0, 300);
+  if (!photoPool) photoPool = rankListings(listings.filter((l) => scenePhoto(l) && !l.sample)).slice(0, 300);
   return photoPool.length ? photoPool[seededHash(seed) % photoPool.length] : null;
 }
 
@@ -332,8 +349,9 @@ function featureFigure(l, seed = '') {
 /** Full-bleed background photo (hero, tiles). If Google refuses the URL
  *  the image removes itself and the chocolate gradient underneath shows. */
 function bgImage(l, width = 1600, height = 900, eager = false) {
-  const photo = l && usablePhoto(l);
+  const photo = scenePhoto(l);
   if (!photo) return '';
+  if (photo.startsWith('/')) return `<img class="bg-img" src="${attr(photo)}" alt="" width="${width}" height="${height}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" onerror="this.remove()">`;
   const small = resizedPhotoUrl(photo, { width: Math.round(width / 2), height: Math.round(height / 2) });
   const large = resizedPhotoUrl(photo, { width, height });
   return `<img class="bg-img" src="${attr(large)}" srcset="${attr(small)} ${Math.round(width / 2)}w, ${attr(large)} ${width}w" sizes="100vw" alt="" width="${width}" height="${height}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">`;
@@ -1236,7 +1254,7 @@ ${near.map(({ l: o, miles }) => `      <li><a href="${o.url}">${esc(o.name)}</a>
     address,
     geo: { '@type': 'GeoCoordinates', latitude: l.lat, longitude: l.lng },
     openingHoursSpecification: openingHoursSpec(l),
-    image: usablePhoto(l) || undefined,
+    image: absUrl(usablePhoto(l)) || undefined,
     hasMap: l.mapsUrl || undefined,
   };
   emit(meta, body, { priority: 0.6, jsonld: pageJsonLd(meta, [business]) });
@@ -1626,7 +1644,7 @@ ${list.map((l) => `  <li class="card"><a class="card-media" href="${l.url}" tabi
 // Hero background: the best-reviewed highly rated shop that has a live
 // photo. Rebuilt with every import, so it rotates as the data changes.
 function heroListing() {
-  const pool = listings.filter((l) => !l.sample && usablePhoto(l) && (l.rating || 0) >= 4.7);
+  const pool = listings.filter((l) => !l.sample && scenePhoto(l) && (l.rating || 0) >= 4.7);
   return pool.sort((a, b) => (b.reviews || 0) - (a.reviews || 0))[0] || photoListing(rankListings(listings));
 }
 

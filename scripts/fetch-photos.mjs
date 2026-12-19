@@ -15,7 +15,7 @@
  * Resumable: listings already in data/photos.json are skipped.
  *   LIMIT=40   only try this many listings (trial runs)
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, copyFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -83,6 +83,9 @@ async function siteImages(l) {
   let page;
   try { page = await fetchHead(l.website); } catch (e) { bump(`site ${e.status || e.name || e.message}`); return null; }
   const { html, url: base } = page;
+  // An expired domain now showing a gambling or parked page is not the shop.
+  const head = `${html.match(/<title[^>]*>([^<]*)/i)?.[1] || ''} ${metaContent(html, ['og:title', 'og:description', 'description']) || ''}`;
+  if (/\b(slot|slots|judi|togel|gacor|bola|casino|poker|sbobet|situs|toto|jackpot|betting|domain is for sale|buy this domain|parked free)\b/i.test(head)) { bump('site is not the shop any more'); return null; }
   const share = metaContent(html, ['og:image:secure_url', 'og:image', 'twitter:image', 'twitter:image:src']);
   const logos = [...html.matchAll(/"logo"\s*:\s*(?:\{[^}]*?"url"\s*:\s*)?"([^"]+)"/gi)].map((m) => m[1]);
   for (const m of html.matchAll(/<link[^>]+>/gi)) {
@@ -103,6 +106,12 @@ async function siteImages(l) {
 
 // Share images are often banners with text or a logo in them, so the whole
 // image is kept (no cropping) over a blurred, darkened copy of itself.
+const outFile = (l) => join(OUT_DIR, `${l.placeId}.webp`);
+// A near-blank result (white "no image" placeholder, invisible logo) is dropped.
+async function isFlat(file) {
+  const { channels } = await sharp(file).stats();
+  return Math.max(...channels.slice(0, 3).map((c) => c.stdev)) < 9;
+}
 async function savePhoto(l, buf) {
   const src = await sharp(buf).rotate().png().toBuffer();
   const meta = await sharp(src).metadata();
@@ -112,10 +121,13 @@ async function savePhoto(l, buf) {
   const fg = await sharp(src).resize(W, H, { fit: 'inside' }).png().toBuffer();
   await sharp(bg).composite([{ input: fg, gravity: 'center' }]).webp({ quality: 68 }).toFile(join(OUT_DIR, `${l.placeId}.webp`));
 }
+// Logos go on a cream card, or a chocolate one when the logo is light.
 async function saveLogo(l, buf) {
   const logo = await sharp(buf, { density: 300 }).resize(420, 240, { fit: 'inside' }).png().toBuffer();
-  await sharp({ create: { width: W, height: H, channels: 4, background: '#f7efe6' } })
-    .composite([{ input: logo, gravity: 'center' }]).flatten({ background: '#f7efe6' }).webp({ quality: 80 }).toFile(join(OUT_DIR, `${l.placeId}.webp`));
+  const card = (bg) => sharp({ create: { width: W, height: H, channels: 4, background: bg } })
+    .composite([{ input: logo, gravity: 'center' }]).flatten({ background: bg });
+  await card('#f7efe6').webp({ quality: 80 }).toFile(outFile(l));
+  if (await isFlat(outFile(l))) await card('#3b2418').webp({ quality: 80 }).toFile(outFile(l));
 }
 const looksLikePhoto = (m) => m.format !== 'svg' && m.width >= 400 && m.height >= 200 && m.width / m.height < 3.2;
 
@@ -130,14 +142,14 @@ async function one(l) {
   if (s.share) {
     try {
       const { buf, meta } = await fetchImage(s.share, s.base);
-      if (looksLikePhoto(meta)) { await savePhoto(l, buf); return { kind: 'photo', source: 'website', from: new URL(s.share).hostname }; }
+      if (looksLikePhoto(meta)) { await savePhoto(l, buf); if (await isFlat(outFile(l))) throw new Error('blank'); return { kind: 'photo', source: 'website', from: new URL(s.share).hostname }; }
       logoQueue.unshift(s.share);
     } catch (e) { bump(`share image ${e.message}`); }
   }
   for (const u of logoQueue.slice(0, 4)) {
     try {
       const { buf, meta } = await fetchImage(u, s.base);
-      if (meta.format === 'svg' || (meta.width >= 96 && meta.height >= 48)) { await saveLogo(l, buf); return { kind: 'logo', source: 'logo', from: new URL(u).hostname }; }
+      if (meta.format === 'svg' || (meta.width >= 96 && meta.height >= 48)) { await saveLogo(l, buf); if (await isFlat(outFile(l))) throw new Error('blank'); return { kind: 'logo', source: 'logo', from: new URL(u).hostname }; }
     } catch (e) { bump(`logo image ${e.message}`); }
   }
   return null;
@@ -164,5 +176,21 @@ async function worker() {
   }
 }
 await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+for (const l of todo) if (!photos[l.placeId] && existsSync(outFile(l))) rmSync(outFile(l));
+
+// Chain locations: a shop whose own page gave nothing can use the image from
+// another location on the same website (the same brand's own image).
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return null; } };
+const byHost = new Map();
+for (const l of listings) if (photos[l.placeId] && hostOf(l.website)) byHost.set(hostOf(l.website), photos[l.placeId]);
+report.sibling = 0;
+for (const l of listings) {
+  if (photos[l.placeId] || !l.website || SKIP_SITE_HOSTS.test(hostOf(l.website) || '')) continue;
+  const sib = byHost.get(hostOf(l.website));
+  if (!sib) continue;
+  copyFileSync(join(ROOT, 'src', sib.file), outFile(l));
+  photos[l.placeId] = { ...sib, file: `/assets/img/shops/${l.placeId}.webp`, sameAs: sib.file };
+  report.sibling++;
+}
 save();
 console.log(JSON.stringify(report, null, 2));

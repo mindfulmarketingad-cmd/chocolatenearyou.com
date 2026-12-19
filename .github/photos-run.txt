@@ -1,2 +1,2 @@
 LIMIT=0
-# full run
+# full run 2: spam, blank and light-logo checks, chain siblings

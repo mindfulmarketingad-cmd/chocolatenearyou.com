@@ -65,6 +65,20 @@ illustrations in `src/assets/img/fallbacks/` instead. If Google revokes a URL
 early, the `onerror` handler swaps in the same fallback, so a page never shows a
 broken image. Re-import monthly to keep real photos.
 
+### Stored listing images (no expiry)
+
+`scripts/fetch-photos.mjs` stores a lasting image for each listing in
+`src/assets/img/shops/<placeId>.webp` and records it in `data/photos.json`.
+It uses only the shop's own website: its share image (`og:image`), or failing
+that its logo or app icon centred on a cream card. Stored images win over the
+export's Google photo URL and never expire. Logo cards are used on listing
+cards and pages but never as featured or background images.
+
+It runs in GitHub Actions (`.github/workflows/fetch-photos.yml`): push a change
+to `.github/photos-run.txt` on the `claude/chocolate-photos` branch, or start
+the workflow by hand. It skips listings that already have a stored image, so
+after a new import only the new shops are fetched.
+
 ### Missing fields
 
 Every field is either from the export or `null`. Templates handle `null`

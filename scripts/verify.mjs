@@ -49,7 +49,7 @@ for (const file of files) {
   if (tok) errors.push(`${rel}: unfilled token ${tok[0]}`);
   const emoji = html.replace(/<script[\s\S]*?<\/script>/g, '').match(EMOJI);
   if (emoji) errors.push(`${rel}: emoji ${emoji[0]}`);
-  if (rel !== '/404.html' && !/<link rel="canonical" href="https:\/\/chocolatenearyou\.com\/[^"]*">/.test(html)) errors.push(`${rel}: missing canonical`);
+  if (rel !== '/404.html' && !/<link rel="canonical" href="https:\/\/www\.chocolatenearyou\.com\/[^"]*">/.test(html)) errors.push(`${rel}: missing canonical`);
 
   if (!isStub) {
     if (rel !== '/404.html' && !/class="(feature|detail-hero|hero)"/.test(html)) errors.push(`${rel}: no featured image`);
