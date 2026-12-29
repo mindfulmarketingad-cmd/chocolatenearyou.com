@@ -484,12 +484,102 @@ function websiteLabel(url) {
 
 const addressOf = (l) => l.fullAddress || [l.street, [l.city, l.stateCode].filter(Boolean).join(', '), l.postalCode].filter(Boolean).join(', ');
 const hasStreetAddress = (l) => Boolean(l.street || l.fullAddress);
-const directionsUrl = (l) =>
-  l.placeId
-    ? `https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(l.name)}&amp;query_place_id=${encodeURIComponent(l.placeId)}`
-    : `https://www.google.com/maps/dir/?api=1&amp;destination=${l.lat},${l.lng}`;
+const hasListingCoords = (l) => {
+  const lat = Number(l.lat);
+  const lng = Number(l.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return false;
+  if (lat === 0 && lng === 0) return false;
+  return true;
+};
+const listingAddressQuery = (l) => {
+  const address = String(addressOf(l) || '').trim();
+  return address || '';
+};
+const hasListingLocation = (l) => hasListingCoords(l) || Boolean(listingAddressQuery(l));
+const directionsUrl = (l) => {
+  if (l.placeId) {
+    return `https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(l.name)}&amp;query_place_id=${encodeURIComponent(l.placeId)}`;
+  }
+  if (hasListingCoords(l)) {
+    return `https://www.google.com/maps/dir/?api=1&amp;destination=${l.lat},${l.lng}`;
+  }
+  const address = listingAddressQuery(l);
+  return address
+    ? `https://www.google.com/maps/dir/?api=1&amp;destination=${encodeURIComponent(address)}`
+    : `https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(l.name)}`;
+};
 const telHref = (phone) => `tel:${String(phone).replace(/[^\d+]/g, '')}`;
 const EXT = 'target="_blank" rel="nofollow noopener noreferrer"';
+const STAY22_AID = 'mindfulmarketingagen';
+const STAY22_CAMPAIGN = 'listing_page';
+const listingMapScripts = `<script src="/assets/js/listing-embeds.js?v=${ASSET_VERSION}" defer></script>`;
+
+function listingMapQuery(l) {
+  if (hasListingCoords(l)) return `${l.lat},${l.lng}`;
+  return listingAddressQuery(l);
+}
+
+function listingMinimap(l) {
+  const query = listingMapQuery(l);
+  if (!query) return '';
+  const label = `Map of ${l.name} in ${l.city}, ${l.stateCode}`;
+  const src = `https://www.google.com/maps?q=${encodeURIComponent(query)}&amp;z=15&amp;output=embed`;
+  return `<div class="listing-map">
+          <div class="listing-map-frame">
+            <iframe src="${src}" title="${attr(label)}" aria-label="${attr(label)}" width="100%" height="220" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          </div>
+          <p class="listing-map-actions"><a href="${directionsUrl(l)}" ${EXT}>Get directions</a></p>
+        </div>`;
+}
+
+function stay22EmbedUrl(l) {
+  const params = new URLSearchParams({ aid: STAY22_AID, campaign: STAY22_CAMPAIGN });
+  if (hasListingCoords(l)) {
+    params.set('lat', String(l.lat));
+    params.set('lng', String(l.lng));
+  } else {
+    const address = listingAddressQuery(l);
+    if (!address) return '';
+    params.set('address', address);
+  }
+  return `https://www.stay22.com/embed/gm?${params.toString().replace(/&/g, '&amp;')}`;
+}
+
+function stay22AllezUrl(l) {
+  const params = new URLSearchParams({ aid: STAY22_AID, campaign: STAY22_CAMPAIGN });
+  if (hasListingCoords(l)) {
+    params.set('lat', String(l.lat));
+    params.set('lng', String(l.lng));
+  } else {
+    const address = listingAddressQuery(l);
+    if (!address) return '';
+    params.set('address', address);
+  }
+  return `https://www.stay22.com/allez/roam?${params.toString().replace(/&/g, '&amp;')}`;
+}
+
+function listingStaySection(l) {
+  const embed = stay22EmbedUrl(l);
+  const allez = stay22AllezUrl(l);
+  if (!embed || !allez) return '';
+  const mapTitle = `Places to stay near ${l.name}`;
+  return `<section class="section where-to-stay" id="where-to-stay" aria-labelledby="where-to-stay-heading">
+  <div class="wrap">
+    <h2 id="where-to-stay-heading">Where to Stay Near ${esc(l.name)}</h2>
+    <p>${esc(l.name)} is in ${esc(l.city)}, ${esc(l.stateCode)}. If you are staying overnight, these nearby hotels and rentals make it easier to visit the shop and still sleep close by.</p>
+    <div class="stay-map-frame" data-stay-embed>
+      <iframe class="stay-map stay-js" data-stay-src="${embed}" title="${attr(mapTitle)}" width="100%" height="420" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+      <noscript>
+        <style>.stay-js{display:none!important}</style>
+        <iframe class="stay-map" src="${embed}" title="${attr(mapTitle)}" width="100%" height="420" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+      </noscript>
+    </div>
+    <p class="stay-cta"><a class="btn btn-primary" href="${allez}" rel="sponsored nofollow noopener" target="_blank">See stays near ${esc(l.name)}</a></p>
+    <p class="small stay-note">Stay links are affiliate links. If you book through Stay22 we may earn a commission at no extra cost to you.</p>
+  </div>
+</section>`;
+}
 
 function factsList(l) {
   return `<dl class="facts">
@@ -1215,6 +1305,7 @@ for (const l of listings) {
           ${l.phone ? `<a class="btn btn-outline btn-sm" href="${telHref(l.phone)}">Call</a>` : ''}
           ${l.website ? `<a class="btn btn-outline btn-sm" href="${attr(l.website)}" ${EXT}>Website</a>` : ''}
         </div>
+        ${listingMinimap(l)}
       </div>
       ${renderAdSlot('display')}
     </aside>
@@ -1225,6 +1316,7 @@ for (const l of listings) {
   <a href="${directionsUrl(l)}" ${EXT}>Directions</a>
   ${l.website ? `<a href="${attr(l.website)}" ${EXT}>Website</a>` : `<a href="${cityPath(l.state, l.city)}">More in ${esc(l.city)}</a>`}
 </nav>
+${listingStaySection(l)}
 <div class="section section-alt">
   <div class="wrap">
     <h2>More chocolate near ${esc(l.name)}</h2>
@@ -1257,7 +1349,11 @@ ${near.map(({ l: o, miles }) => `      <li><a href="${o.url}">${esc(o.name)}</a>
     image: absUrl(usablePhoto(l)) || undefined,
     hasMap: l.mapsUrl || undefined,
   };
-  emit(meta, body, { priority: 0.6, jsonld: pageJsonLd(meta, [business]) });
+  emit(meta, body, {
+    priority: 0.6,
+    jsonld: pageJsonLd(meta, [business]),
+    scripts: hasListingLocation(l) ? listingMapScripts : '',
+  });
 }
 
 /* --- state hubs (the money pages) ----------------------------------------- */
