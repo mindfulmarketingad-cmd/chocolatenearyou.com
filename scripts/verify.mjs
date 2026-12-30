@@ -85,7 +85,7 @@ for (const file of files) {
       if (!hasCoords && !hasAddress) errors.push(`${rel}: directions link missing data-lat/data-lng or data-address`);
     }
   }
-  for (const m of html.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
+  for (const m of html.matchAll(/\s(?:href|src|data-src)="([^"]+)"/g)) {
     let url = m[1].replace(/&amp;/g, '&');
     if (url.startsWith(SITE)) url = url.slice(SITE.length) || '/';
     if (!url.startsWith('/') || url.startsWith('//')) continue;

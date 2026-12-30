@@ -11,6 +11,53 @@
     });
   }
 
+  // Below-fold photos ship as data-src so they do not compete with the LCP image.
+  // Copy them into src when the reserved box nears the viewport, after LCP.
+  (function loadNearbyImages() {
+    var imgs = document.querySelectorAll('img[data-src]');
+    if (!imgs.length) return;
+
+    function hydrate(img) {
+      var srcset = img.getAttribute('data-srcset');
+      var src = img.getAttribute('data-src');
+      if (srcset) img.setAttribute('srcset', srcset);
+      if (src) img.setAttribute('src', src);
+      img.removeAttribute('data-src');
+      img.removeAttribute('data-srcset');
+    }
+
+    function start() {
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (entries) {
+          for (var i = 0; i < entries.length; i++) {
+            if (!entries[i].isIntersecting) continue;
+            hydrate(entries[i].target);
+            io.unobserve(entries[i].target);
+          }
+        }, { rootMargin: '120px' });
+        for (var j = 0; j < imgs.length; j++) io.observe(imgs[j]);
+      } else {
+        for (var k = 0; k < imgs.length; k++) hydrate(imgs[k]);
+      }
+    }
+
+    var started = false;
+    function go() {
+      if (started) return;
+      started = true;
+      start();
+    }
+    try {
+      var po = new PerformanceObserver(function (list) {
+        if (!list.getEntries().length) return;
+        po.disconnect();
+        go();
+      });
+      po.observe({ type: 'largest-contentful-paint', buffered: true });
+    } catch (e) { /* fall through to timeout */ }
+    setTimeout(go, 2000);
+  })();
+
   var days = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   var today = days[new Date().getDay()];
   document.querySelectorAll('[data-hours] tr[data-day="' + today + '"]').forEach(function (row) {
