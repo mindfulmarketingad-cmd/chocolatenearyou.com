@@ -379,7 +379,7 @@ function rankListings(items) {
 
 /* ------------------------------------------------------------------ paths */
 
-const RESERVED_ROOT = new Set(['blog', 'states', 'search', 'map', 'find', 'about', 'contact', 'disclaimer', 'privacy', 'terms', 'sitemap', 'assets', 'data']);
+const RESERVED_ROOT = new Set(['blog', 'states', 'search', 'map', 'find', 'about', 'contact', 'disclaimer', 'affiliate-disclosure', 'privacy', 'terms', 'sitemap', 'assets', 'data']);
 const statePath = (s) => `/states/${slugify(s)}/`;
 const cityPath = (s, c) => `/${slugify(s)}/${slugify(c)}/`;
 const mapPath = (s) => `/map/${slugify(s)}/`;
@@ -1014,8 +1014,10 @@ for (const post of posts) {
   };
   const dateLabel = new Date(`${meta.date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   const related = posts.filter((p) => p !== post).slice(0, 3);
+  const faqBlock = Array.isArray(post.meta.faqs) && post.meta.faqs.length ? faqHtml(post.meta.faqs) : '';
+  const postBody = post.body.trim().split('{{POST_FAQ}}').join(faqBlock);
   const body = `<p class="byline">By the ${SITE_NAME} editors &middot; <time datetime="${meta.date}">${dateLabel}</time> &middot; ${esc(meta.readingTime)}</p>
-${injectInArticleAd(post.body.trim())}
+${injectInArticleAd(postBody)}
 ${renderAdSlot('display')}
 <aside class="callout">
   <h2>Looking for a chocolate shop?</h2>
@@ -1028,17 +1030,20 @@ ${related.map((p) => `  <li><a href="${p.meta.path}">${esc(p.meta.h1 || p.meta.t
   emit(meta, body, {
     priority: 0.5,
     lastmod: meta.updated || meta.date,
-    jsonld: pageJsonLd(meta, [{
-      '@type': 'BlogPosting',
-      headline: meta.h1 || meta.title,
-      description: meta.description,
-      datePublished: meta.date,
-      dateModified: meta.updated || meta.date,
-      mainEntityOfPage: SITE_URL + meta.path,
-      author: { '@id': ORG['@id'] },
-      publisher: { '@id': ORG['@id'] },
-      image: `${SITE_URL}/assets/img/og-image.png`,
-    }]),
+    jsonld: pageJsonLd(meta, [
+      {
+        '@type': ['Article', 'BlogPosting'],
+        headline: meta.h1 || meta.title,
+        description: meta.description,
+        datePublished: meta.date,
+        dateModified: meta.updated || meta.date,
+        mainEntityOfPage: SITE_URL + meta.path,
+        author: { '@id': ORG['@id'] },
+        publisher: { '@id': ORG['@id'] },
+        image: `${SITE_URL}/assets/img/og-image.png`,
+      },
+      ...(Array.isArray(meta.faqs) && meta.faqs.length ? [faqJsonLd(meta.faqs)] : []),
+    ]),
   });
 }
 
@@ -1523,6 +1528,13 @@ ${glance.join('\n')}
     <ul class="link-list">
 ${stateListicles.get(stateName).map((p) => `      <li><a href="${p.path}">${esc(p.title)}</a></li>`).join('\n')}
     </ul>` : ''}
+    <h2>Guides</h2>
+    <ul class="link-list">
+      <li><a href="/blog/best-chocolate-gift-boxes/">Best Chocolate Gift Boxes</a></li>
+      <li><a href="/blog/best-drinking-chocolate/">Best Drinking Chocolate</a></li>
+      <li><a href="/blog/chocolate-shop-visit-packing-list/">Chocolate Shop Visit Packing List</a></li>
+      <li><a href="/blog/how-to-store-chocolate/">How to Store Chocolate So It Stays Fresh</a></li>
+    </ul>
     <h2>How this list works</h2>
     <p>Listings come from public Google business data, refreshed on a regular schedule. We rank by a weighted rating: a shop's Google average, pulled toward the overall average until it has enough reviews to stand on its own. No business pays for placement.</p>
     <p>Speciality tags such as truffles or fudge come from each shop's own Google category and description. Spotted something wrong? <a href="/contact/">Tell us</a> and we will fix it.</p>
@@ -1653,6 +1665,7 @@ ${renderAdSlot('display')}
 <ol class="entries">
 ${listWithAds(top.map((l, i) => renderCompactEntry(l, i + 1)))}
 </ol>
+${findGuideLinks(cat.slug)}
 <p><a href="/find/">All specialities</a> &middot; <a href="/states/">Browse by state</a></p>`;
   emit(meta, body, { priority: 0.6 });
 
@@ -1779,10 +1792,34 @@ ${top.map((st) => {
 </ul>`;
 }
 
+function findGuideLinks(slug) {
+  const guides = {
+    'gift-shops': [
+      ['/blog/best-chocolate-gift-boxes/', 'Best Chocolate Gift Boxes'],
+      ['/blog/chocolate-shop-visit-packing-list/', 'Chocolate Shop Visit Packing List'],
+    ],
+    'hot-chocolate': [
+      ['/blog/best-drinking-chocolate/', 'Best Drinking Chocolate'],
+    ],
+    'tours-and-classes': [
+      ['/blog/chocolate-shop-visit-packing-list/', 'Chocolate Shop Visit Packing List'],
+    ],
+    truffles: [
+      ['/blog/best-chocolate-gift-boxes/', 'Best Chocolate Gift Boxes'],
+      ['/blog/truffle-vs-bonbon-vs-praline/', 'Truffle vs Bonbon vs Praline'],
+    ],
+  }[slug];
+  if (!guides) return '';
+  return `<h2>Guides</h2>
+<ul class="link-list">
+${guides.map(([href, label]) => `  <li><a href="${href}">${esc(label)}</a></li>`).join('\n')}
+</ul>`;
+}
+
 function htmlSitemap() {
   return `<h2>Main pages</h2>
 <ul class="link-list cols">
-  <li><a href="/">Home</a></li><li><a href="/states/">States</a></li><li><a href="/find/">Find by speciality</a></li><li><a href="/map/">Maps</a></li><li><a href="/search/">Search</a></li><li><a href="/blog/">Blog</a></li><li><a href="/about/">About</a></li><li><a href="/contact/">Contact</a></li><li><a href="/disclaimer/">Disclaimer</a></li><li><a href="/privacy/">Privacy</a></li><li><a href="/terms/">Terms</a></li>
+  <li><a href="/">Home</a></li><li><a href="/states/">States</a></li><li><a href="/find/">Find by speciality</a></li><li><a href="/map/">Maps</a></li><li><a href="/search/">Search</a></li><li><a href="/blog/">Blog</a></li><li><a href="/about/">About</a></li><li><a href="/contact/">Contact</a></li><li><a href="/disclaimer/">Disclaimer</a></li><li><a href="/affiliate-disclosure/">Affiliate disclosure</a></li><li><a href="/privacy/">Privacy</a></li><li><a href="/terms/">Terms</a></li>
 </ul>
 <h2>Blog</h2>
 <ul class="link-list">

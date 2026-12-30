@@ -345,6 +345,13 @@ ul, ol { padding-left: 1.3em; }
 .prose ul, .prose ol { margin: 0 0 1.1em; }
 .prose li { margin-bottom: 0.35em; }
 .byline { color: var(--muted); font-size: 0.95rem; }
+.affiliate-disclosure { background: var(--cocoa-50); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem 1rem; font-size: 0.95rem; color: var(--ink-2); }
+.product-card { background: var(--cocoa-50); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.15rem 0.35rem; margin: 0 0 1rem; }
+.product-card h3 { margin-top: 0; }
+.product-actions { margin: 0.4rem 0 1rem; }
+.product-card .btn { text-transform: none; letter-spacing: 0.02em; }
+.stay-link-list { padding-left: 1.2em; }
+.stay-link-list li { margin-bottom: 0.35em; }
 .callout { background: var(--cocoa-50); border: 1px solid var(--line); border-left: 4px solid var(--gold); border-radius: var(--radius); padding: 1.1rem 1.3rem; margin: 2rem 0; }
 .callout h2 { font-size: 1.3rem; margin-top: 0; }
 .link-list { padding-left: 1.2em; }
