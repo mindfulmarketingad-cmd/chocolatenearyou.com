@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+{{HEAD_EXTRA}}
 <title>{{TITLE}}</title>
 <meta name="description" content="{{DESCRIPTION}}">
 <link rel="canonical" href="{{CANONICAL}}">
@@ -29,11 +30,9 @@
 <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
 
-{{HEAD_EXTRA}}
 <style>{{CRITICAL_CSS}}</style>
 <link rel="stylesheet" href="/assets/css/style.css?v={{ASSET_VERSION}}" media="print" onload="this.media='all';this.onload=null;">
 <noscript><link rel="stylesheet" href="/assets/css/style.css?v={{ASSET_VERSION}}"></noscript>
-<link rel="stylesheet" href="/assets/css/fonts.css?v={{ASSET_VERSION}}" media="print" onload="this.media='all';this.onload=null;">
 <noscript><link rel="stylesheet" href="/assets/css/fonts.css?v={{ASSET_VERSION}}"><style>img[data-src]{display:none!important}</style></noscript>
 <!-- Google tag (gtag.js): stub queues hits; the library loads after window load so it does not compete with LCP. -->
 <script>
@@ -124,7 +123,16 @@
       ads.crossOrigin = 'anonymous';
       document.head.appendChild(ads);
     }
+    function loadFonts() {
+      if (document.querySelector('link[data-fonts]')) return;
+      var fonts = document.createElement('link');
+      fonts.rel = 'stylesheet';
+      fonts.href = '/assets/css/fonts.css?v={{ASSET_VERSION}}';
+      fonts.setAttribute('data-fonts', '1');
+      document.head.appendChild(fonts);
+    }
     function schedule() {
+      loadFonts();
       if ('requestIdleCallback' in window) requestIdleCallback(loadThirdParty, { timeout: 1500 });
       else setTimeout(loadThirdParty, 1);
     }
@@ -136,8 +144,8 @@
       });
       po.observe({ type: 'largest-contentful-paint', buffered: true });
     } catch (e) { /* older browsers fall through to the timeout */ }
-    window.addEventListener('load', function () { setTimeout(loadThirdParty, 2500); });
-    setTimeout(loadThirdParty, 4000);
+    window.addEventListener('load', function () { loadFonts(); setTimeout(loadThirdParty, 2500); });
+    setTimeout(function () { loadFonts(); loadThirdParty(); }, 4000);
   })();
 </script>
 </body>

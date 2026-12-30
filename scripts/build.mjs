@@ -285,6 +285,11 @@ const FALLBACK_IMAGES = [
   '/assets/img/fallbacks/hot-chocolate.svg',
   '/assets/img/fallbacks/bonbons.svg',
 ];
+const FALLBACK_DATA_URI = Object.fromEntries(FALLBACK_IMAGES.map((href) => {
+  const svg = readFileSync(join(SRC, href.replace(/^\//, '')), 'utf8').replace(/\s+/g, ' ').trim();
+  return [href, `data:image/svg+xml,${encodeURIComponent(svg)}`];
+}));
+const fallbackSrc = (href, inline = false) => (inline && FALLBACK_DATA_URI[href]) || href;
 const fallbackImageFor = (l) => FALLBACK_IMAGES[seededHash(l.slug || l.name || '') % FALLBACK_IMAGES.length];
 
 let expiredPhotoCount = 0;
@@ -314,7 +319,7 @@ function listingImage(l, size = 'card', { eager = false } = {}) {
   const preset = IMAGE_SIZES[size];
   const fallback = fallbackImageFor(l);
   const photo = usablePhoto(l);
-  const src = photo ? resizedPhotoUrl(photo, preset) : fallback;
+  const src = photo ? resizedPhotoUrl(photo, preset) : fallbackSrc(fallback, eager);
   // 2x variant for high-density phone screens; Google resizes on request.
   const srcset = photo && photo.includes('googleusercontent.com') && size !== 'hero'
     ? ` srcset="${attr(src)} 1x, ${attr(resizedPhotoUrl(photo, { width: preset.width * 2, height: preset.height * 2 }))} 2x"`
@@ -334,7 +339,7 @@ function listingImage(l, size = 'card', { eager = false } = {}) {
 
 function listingLcpHref(l) {
   const photo = usablePhoto(l);
-  return photo ? resizedPhotoUrl(photo, IMAGE_SIZES.hero) : fallbackImageFor(l);
+  return photo ? resizedPhotoUrl(photo, IMAGE_SIZES.hero) : '';
 }
 
 function imagePreload(href) {
