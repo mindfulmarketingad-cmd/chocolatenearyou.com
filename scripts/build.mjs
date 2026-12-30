@@ -1288,24 +1288,149 @@ function listingFaq(l) {
   return items;
 }
 
-for (const l of listings) {
+const listingTitleCandidates = (l) => {
   const ST = l.stateCode;
-  const titleCandidates = [
+  return [
     `${l.name} - ${l.city}, ${ST} | Hours and Info`,
     `${l.name} in ${l.city}, ${ST}: Hours and Phone`,
     `${l.name} - ${l.city}, ${ST}`,
     `${l.name} | ${ST}`,
     l.name,
   ];
+};
+
+// Branches of the same shop in one city need distinct search snippets.
+const baseListingTitleCounts = new Map();
+for (const l of listings) {
+  const t = fitTitle(listingTitleCandidates(l));
+  baseListingTitleCounts.set(t, (baseListingTitleCounts.get(t) || 0) + 1);
+}
+const usedListingTitles = new Set(
+  listings.map((l) => fitTitle(listingTitleCandidates(l))).filter((t) => baseListingTitleCounts.get(t) === 1)
+);
+
+function listingTitle(l) {
+  const base = fitTitle(listingTitleCandidates(l));
+  if (baseListingTitleCounts.get(base) === 1) return base;
+  const ST = l.stateCode;
+  const street = l.street ? l.street.split(',')[0].trim() : '';
+  const abbreviations = { street: 'St', avenue: 'Ave', boulevard: 'Blvd', road: 'Rd', drive: 'Dr', suite: 'Ste' };
+  const shortStreet = street.split('#')[0].trim().split(/[ ]+/)
+    .map((w) => abbreviations[w.toLowerCase()] || w).join(' ');
+  const streetName = shortStreet.replace(/^\d+[A-Za-z-]*\s+/, '');
+  const zip = l.postalCode ? String(l.postalCode).split('-')[0] : '';
+  const candidates = [
+    street && `${l.name} - ${street}, ${l.city}, ${ST}`,
+    shortStreet && `${l.name} - ${shortStreet}, ${l.city}, ${ST}`,
+    shortStreet && `${l.name} - ${shortStreet}, ${l.city}`,
+    streetName && `${l.name} - ${streetName}, ${l.city}, ${ST}`,
+    shortStreet && `${l.name} - ${shortStreet}, ${ST}`,
+    zip && `${l.name} - ${l.city}, ${ST} ${zip}`,
+    street && `${l.name} - ${street}`,
+    shortStreet && `${l.name} - ${shortStreet}`,
+  ].filter(Boolean);
+  const unique = candidates.find((t) => t.length < 60 && !usedListingTitles.has(t));
+  if (!unique) {
+    // Use the venue or neighborhood named after the city, when available.
+    const venue = l.name.includes(' at ') ? l.name.split(' at ').pop() : '';
+    const shortName = l.name.split(' at ')[0];
+    if (venue) {
+      for (const t of [shortName + ' - ' + venue, l.name.split(' of ')[0] + ' - ' + venue]) {
+        if (t.length < 60 && !usedListingTitles.has(t)) {
+          usedListingTitles.add(t);
+          return t;
+        }
+      }
+    }
+    for (let i = 2; ; i++) {
+      const suffix = ' - ' + ST + (zip ? ' ' + zip : '') + ' (' + i + ')';
+      const name = l.name.slice(0, 59 - suffix.length).trim();
+      const t = name + suffix;
+      if (!usedListingTitles.has(t)) {
+        usedListingTitles.add(t);
+        return t;
+      }
+    }
+  }
+  usedListingTitles.add(unique);
+  return unique;
+}
+
+function listingDescription(l, ratingBit) {
+  const parts = l.street ? l.street.split(',').map((v) => v.trim()).filter(Boolean) : [];
+  const street = parts.find((v) => /^\d/.test(v)) || parts[0] || '';
+  const duplicate = baseListingTitleCounts.get(fitTitle(listingTitleCandidates(l))) > 1;
+  const base = l.name + ' in ' + l.city + ', ' + l.state + '.';
+  const cores = [];
+  if (duplicate && street && ratingBit) cores.push(base + ' Located at ' + street + (street.endsWith('.') ? '' : '.') + ratingBit);
+  if (duplicate && street) cores.push(l.name + ' in ' + l.city + ', ' + l.stateCode + ', at ' + street + (street.endsWith('.') ? '' : '.') + ratingBit);
+  cores.push(base + ratingBit);
+  if (ratingBit) cores.push(l.name + '.' + ratingBit);
+  cores.push(base, l.name + ' in ' + l.stateCode + '.');
+
+  const available = [
+    l.hours && 'hours',
+    l.phone && 'phone number',
+    (l.street || l.fullAddress) && 'address',
+    l.website && 'website',
+  ].filter(Boolean);
+  const details = [];
+  for (let n = available.length; n >= 0; n--) {
+    const all = [...available.slice(0, n), 'directions'];
+    details.push(all.length > 1 ? all.slice(0, -1).join(', ') + ' and ' + all[all.length - 1] : all[0]);
+  }
+  if (l.hours && street) details.push('hours, address and directions');
+  if (street) details.push('address and directions');
+  if (l.phone) details.push('phone number and directions');
+
+  const sentences = [];
+  for (const d of [...new Set(details)]) {
+    sentences.push(' See ' + d + ' before you visit.');
+    sentences.push(' See ' + d + '.');
+  }
+  if (street) sentences.push(' Address: ' + street + '.');
+  const seconds = ['', ' Find other chocolate and candy shops nearby.', ' Browse nearby chocolate shops.', ' Nearby shops are listed too.'];
+  const endings = ['', ' Free directory.', ' Free to use.', ' Plan your visit.', ' Independent listings.', ' No sign-up needed.'];
+
+  for (const original of cores) {
+    const normalized = original.replace(/([!?])\.(?= |$)/g, '$1');
+    if (normalized.length > 149) continue;
+    let best = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < sentences.length; i++) {
+      const first = sentences[i];
+      if (street && normalized.includes(street) && first.startsWith(' Address:')) continue;
+      for (const second of seconds) {
+        for (const ending of endings) {
+          const str = normalized + first + second + ending;
+          if (str.length < 150 || str.length > 160) continue;
+          const score = (ending ? 10 : 0) + (ending && second ? 5 : 0)
+            + (first.startsWith(' Address:') ? 2 : 0) + i * 0.15;
+          if (score < bestScore) {
+            best = str;
+            bestScore = score;
+          }
+        }
+      }
+    }
+    if (best) return best;
+    for (const second of seconds) {
+      for (const ending of endings) {
+        const str = normalized + second + ending;
+        if (str.length >= 150 && str.length <= 160) return str;
+      }
+    }
+  }
+  return fitDescription(cores[cores.length - 1], [' Browse nearby chocolate shops.']);
+}
+
+for (const l of listings) {
+  const titleCandidates = listingTitleCandidates(l);
   const ratingBit = l.rating ? ` Rated ${l.rating.toFixed(1)}${l.reviews ? ` from ${num(l.reviews)} Google reviews` : ''}.` : '';
   const meta = {
     path: l.url,
-    title: fitTitle(titleCandidates),
-    description: fitDescription(
-      `${l.name} in ${l.city}, ${l.state}.${ratingBit}`,
-      [' See hours, phone number, address, website and directions', ' before you visit.', ' Plus nearby chocolate shops.', ' Updated regularly.'],
-      [' Check hours before you go.', ' Free directory.', ' Independent listings.']
-    ),
+    title: listingTitle(l),
+    description: listingDescription(l, ratingBit),
     h1: l.name,
     layout: 'raw',
     bodyClass: 'page listing-page',
@@ -1345,7 +1470,7 @@ for (const l of listings) {
       <figure class="detail-hero">${listingImage(l, 'hero', { eager: true })}</figure>
       <h2>About ${esc(l.name)}</h2>
       <p>${summaryHtml(l, stateRank)}</p>
-      ${l.category ? `<p>Google lists it as: ${esc(l.category)}${l.subtypes && l.subtypes !== l.category ? ` (${esc(l.subtypes)})` : ''}.</p>` : ''}
+      ${l.category ? `<p>Google lists it as: ${esc(l.category.charAt(0).toUpperCase() + l.category.slice(1))}${l.subtypes && l.subtypes !== l.category ? ` (${esc(l.subtypes)})` : ''}.</p>` : ''}
       ${cats.length ? `<p>Browse similar shops: ${cats.map((c) => `<a href="${findStatePath(c, l.state)}">${esc(c.name.toLowerCase())} in ${esc(l.state)}</a>`).join(', ')}.</p>` : ''}
       ${renderAdSlot('display')}
       <h2>Hours</h2>
@@ -1384,7 +1509,7 @@ ${listingStaySection(l)}
     <ol class="mini-list">
 ${near.map(({ l: o, miles }) => `      <li><a href="${o.url}">${esc(o.name)}</a> <span>${esc(o.city)} &middot; ${miles < 0.1 ? 'under 0.1' : miles.toFixed(1)} mi${o.rating ? ` &middot; ${o.rating.toFixed(1)} rating` : ''}</span></li>`).join('\n')}
     </ol>
-    <p><a href="${cityPath(l.state, l.city)}">All ${plural(cityItems.length, 'chocolate shop', 'chocolate shops')} in ${esc(l.city)}</a> &middot; <a href="${statePath(l.state)}">All of ${esc(l.state)}</a> &middot; <a href="${mapPath(l.state)}">${esc(l.state)} map</a></p>
+    <p><a href="${cityPath(l.state, l.city)}">${cityItems.length === 1 ? 'Chocolate shops' : `All ${plural(cityItems.length, 'chocolate shop', 'chocolate shops')}`} in ${esc(l.city)}</a> &middot; <a href="${statePath(l.state)}">All of ${esc(l.state)}</a> &middot; <a href="${mapPath(l.state)}">${esc(l.state)} map</a></p>
   </div>
 </div>`;
 
@@ -1759,8 +1884,8 @@ for (const stateName of stateNames) {
     path: mapPath(stateName),
     title: fitTitle([`Map of Chocolate Shops in ${stateName} (${n})`, `${stateName} Chocolate Shop Map`, `Chocolate Map: ${stateName}`]),
     description: fitDescription(
-      `Interactive map of ${plural(n, 'chocolate shop', 'chocolate shops and chocolatiers')} in ${stateName}. Zoom to your area, tap a pin for the shop, then open its hours and directions`,
-      ['.', ' or the full ranked list.'],
+      `Interactive map of ${plural(n, 'chocolate shop', 'chocolate shops and chocolatiers')} in ${stateName}. Zoom to your area, tap a pin for the shop, then open its hours and directions.`,
+      [' Browse the full ranked list.', ' Find shops by city.'],
       [' Free.', ' No sign-up.']
     ),
     h1: `Map of Chocolate Shops in ${stateName}`,
