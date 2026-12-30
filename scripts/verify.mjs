@@ -6,8 +6,10 @@
  * Errors: an internal href/src that does not resolve to a built file, a
  * page without exactly one <h1> or a canonical, an indexable title of 60+
  * characters or description outside 150-160, a target="_blank" link without
- * rel="noopener", an emoji anywhere, an unfilled {{TOKEN}}, or an ads.txt
- * that differs from the expected line, or a page without a featured image.
+ * rel="noopener", a directions link that is not a same-tab Google Maps
+ * directions URL with coordinates or an address, an emoji anywhere, an
+ * unfilled {{TOKEN}}, or an ads.txt that differs from the expected line,
+ * or a page without a featured image.
  */
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
@@ -72,6 +74,16 @@ for (const file of files) {
   for (const m of html.matchAll(/<a\b[^>]*>/g)) {
     const tag = m[0];
     if (/target="_blank"/.test(tag) && !/rel="[^"]*noopener/.test(tag)) errors.push(`${rel}: target=_blank without noopener: ${tag.slice(0, 120)}`);
+    if (/\sdata-directions(?:\s|=|>)/.test(tag)) {
+      const href = ((tag.match(/\shref="([^"]*)"/) || [])[1] || '').replace(/&amp;/g, '&');
+      if (!/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/.test(href)) {
+        errors.push(`${rel}: directions href is not a Google Maps directions URL: ${href.slice(0, 140)}`);
+      }
+      if (/target="_blank"/.test(tag)) errors.push(`${rel}: directions link should open in the same tab by default: ${tag.slice(0, 140)}`);
+      const hasCoords = /\sdata-lat="[^"]+"/.test(tag) && /\sdata-lng="[^"]+"/.test(tag);
+      const hasAddress = /\sdata-address="[^"]+"/.test(tag);
+      if (!hasCoords && !hasAddress) errors.push(`${rel}: directions link missing data-lat/data-lng or data-address`);
+    }
   }
   for (const m of html.matchAll(/\s(?:href|src)="([^"]+)"/g)) {
     let url = m[1].replace(/&amp;/g, '&');
