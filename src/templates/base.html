@@ -1,17 +1,9 @@
 <!doctype html>
 <html lang="en">
 <head>
-<!-- Google tag (gtag.js) -->
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-DLH6F7MN01"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-
-  gtag('config', 'G-DLH6F7MN01');
-</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+{{HEAD_EXTRA}}
 <title>{{TITLE}}</title>
 <meta name="description" content="{{DESCRIPTION}}">
 <link rel="canonical" href="{{CANONICAL}}">
@@ -38,13 +30,18 @@
 <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/assets/css/style.css?v={{ASSET_VERSION}}">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,400;1,9..144,500&family=Inter:wght@400;500;600&display=swap" media="print" onload="this.media='all';this.onload=null;">
-<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,400;1,9..144,500&family=Inter:wght@400;500;600&display=swap"></noscript>
-{{HEAD_EXTRA}}
-<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={{AD_CLIENT}}" crossorigin="anonymous"></script>
+<style>{{CRITICAL_CSS}}</style>
+<link rel="stylesheet" href="/assets/css/style.css?v={{ASSET_VERSION}}" media="print" onload="this.media='all';this.onload=null;">
+<noscript><link rel="stylesheet" href="/assets/css/style.css?v={{ASSET_VERSION}}"></noscript>
+<noscript><link rel="stylesheet" href="/assets/css/fonts.css?v={{ASSET_VERSION}}"><style>img[data-src]{display:none!important}</style></noscript>
+<!-- Google tag (gtag.js): stub queues hits; the library loads after window load so it does not compete with LCP. -->
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-DLH6F7MN01');
+</script>
 <script type="application/ld+json">{{JSONLD}}</script>
 </head>
 <body class="{{BODY_CLASS}}">
@@ -110,5 +107,46 @@
 
 <script src="/assets/js/site.js?v={{ASSET_VERSION}}" defer></script>
 {{SCRIPTS}}
+<script>
+  (function () {
+    var loaded = false;
+    function loadThirdParty() {
+      if (loaded) return;
+      loaded = true;
+      var gtagLib = document.createElement('script');
+      gtagLib.src = 'https://www.googletagmanager.com/gtag/js?id=G-DLH6F7MN01';
+      gtagLib.async = true;
+      document.head.appendChild(gtagLib);
+      var ads = document.createElement('script');
+      ads.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={{AD_CLIENT}}';
+      ads.async = true;
+      ads.crossOrigin = 'anonymous';
+      document.head.appendChild(ads);
+    }
+    function loadFonts() {
+      if (document.querySelector('link[data-fonts]')) return;
+      var fonts = document.createElement('link');
+      fonts.rel = 'stylesheet';
+      fonts.href = '/assets/css/fonts.css?v={{ASSET_VERSION}}';
+      fonts.setAttribute('data-fonts', '1');
+      document.head.appendChild(fonts);
+    }
+    function schedule() {
+      loadFonts();
+      if ('requestIdleCallback' in window) requestIdleCallback(loadThirdParty, { timeout: 1500 });
+      else setTimeout(loadThirdParty, 1);
+    }
+    try {
+      var po = new PerformanceObserver(function (list) {
+        if (!list.getEntries().length) return;
+        po.disconnect();
+        schedule();
+      });
+      po.observe({ type: 'largest-contentful-paint', buffered: true });
+    } catch (e) { /* older browsers fall through to the timeout */ }
+    window.addEventListener('load', function () { loadFonts(); setTimeout(loadThirdParty, 2500); });
+    setTimeout(function () { loadFonts(); loadThirdParty(); }, 4000);
+  })();
+</script>
 </body>
 </html>

@@ -80,6 +80,7 @@ for (const l of listings) l.name = stripEmoji(l.name);
 const faqs = JSON.parse(readFileSync(join(SRC, 'data/faqs.json'), 'utf8'));
 const categories = JSON.parse(readFileSync(join(SRC, 'data/categories.json'), 'utf8'));
 const template = readFileSync(join(SRC, 'templates/base.html'), 'utf8');
+const CRITICAL_CSS = readFileSync(join(SRC, 'assets/css/critical.css'), 'utf8').replace(/\s+/g, ' ').trim();
 const sampleCount = listings.filter((l) => l.sample).length;
 
 /* ------------------------------------------------------------- utilities */
@@ -284,6 +285,11 @@ const FALLBACK_IMAGES = [
   '/assets/img/fallbacks/hot-chocolate.svg',
   '/assets/img/fallbacks/bonbons.svg',
 ];
+const FALLBACK_DATA_URI = Object.fromEntries(FALLBACK_IMAGES.map((href) => {
+  const svg = readFileSync(join(SRC, href.replace(/^\//, '')), 'utf8').replace(/\s+/g, ' ').trim();
+  return [href, `data:image/svg+xml,${encodeURIComponent(svg)}`];
+}));
+const fallbackSrc = (href, inline = false) => (inline && FALLBACK_DATA_URI[href]) || href;
 const fallbackImageFor = (l) => FALLBACK_IMAGES[seededHash(l.slug || l.name || '') % FALLBACK_IMAGES.length];
 
 let expiredPhotoCount = 0;
@@ -313,14 +319,35 @@ function listingImage(l, size = 'card', { eager = false } = {}) {
   const preset = IMAGE_SIZES[size];
   const fallback = fallbackImageFor(l);
   const photo = usablePhoto(l);
-  const src = photo ? resizedPhotoUrl(photo, preset) : fallback;
+  const src = photo ? resizedPhotoUrl(photo, preset) : fallbackSrc(fallback, eager);
   // 2x variant for high-density phone screens; Google resizes on request.
   const srcset = photo && photo.includes('googleusercontent.com') && size !== 'hero'
     ? ` srcset="${attr(src)} 1x, ${attr(resizedPhotoUrl(photo, { width: preset.width * 2, height: preset.height * 2 }))} 2x"`
     : '';
   const altText = !photo ? `Illustration standing in for a photo of ${l.name}` : isLogo(l) ? `${l.name} logo` : `${l.name} in ${l.city}, ${l.stateCode}`;
   const remote = photo && /^https?:/.test(photo);
-  return `<img src="${attr(src)}"${srcset} alt="${attr(altText)}" width="${preset.width}" height="${preset.height}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"${remote ? ` referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${fallback}';this.alt='';"` : ''}>`;
+  const onerror = remote ? ` referrerpolicy="no-referrer" onerror="this.onerror=null;this.src='${fallback}';this.alt='';"` : '';
+  if (eager) {
+    return `<img src="${attr(src)}"${srcset} alt="${attr(altText)}" width="${preset.width}" height="${preset.height}" fetchpriority="high" decoding="sync"${onerror}>`;
+  }
+  // Keep the URL out of src so the preload scanner does not fetch below-fold
+  // photos during first paint. site.js copies data-src into src near the viewport.
+  // srcset from listingImage is ` srcset="..."`; store it as data-srcset.
+  const deferredSrcset = srcset.replace(' srcset="', ' data-srcset="');
+  return `<img data-src="${attr(src)}"${deferredSrcset} alt="${attr(altText)}" width="${preset.width}" height="${preset.height}" loading="lazy" decoding="async"${onerror}><noscript><img src="${attr(src)}"${srcset} alt="${attr(altText)}" width="${preset.width}" height="${preset.height}" loading="lazy" decoding="async"${onerror}></noscript>`;
+}
+
+function listingLcpHref(l) {
+  const photo = usablePhoto(l);
+  return photo ? resizedPhotoUrl(photo, IMAGE_SIZES.hero) : '';
+}
+
+function imagePreload(href) {
+  return href ? `<link rel="preload" as="image" href="${attr(href)}" fetchpriority="high">` : '';
+}
+
+function lazyFallbackImg(src, width, height) {
+  return `<img data-src="${src}" alt="" width="${width}" height="${height}" loading="lazy"><noscript><img src="${src}" alt="" width="${width}" height="${height}" loading="lazy"></noscript>`;
 }
 
 /* ------------------------------------------------------- featured images
@@ -341,7 +368,7 @@ function poolListing(seed) {
 function featureFigure(l, seed = '') {
   if (!l) {
     const fb = FALLBACK_IMAGES[seededHash(seed) % FALLBACK_IMAGES.length];
-    return `<figure class="feature"><img src="${fb}" alt="" width="960" height="640" fetchpriority="high" decoding="async"></figure>`;
+    return `<figure class="feature"><img src="${fb}" alt="" width="960" height="640" fetchpriority="high" decoding="sync"></figure>`;
   }
   return `<figure class="feature"><a href="${l.url}" tabindex="-1" aria-hidden="true">${listingImage(l, 'hero', { eager: true })}</a><figcaption>Pictured: <a href="${l.url}">${esc(l.name)}</a>, ${esc(l.city)}, ${esc(l.stateCode)}</figcaption></figure>`;
 }
@@ -351,10 +378,20 @@ function featureFigure(l, seed = '') {
 function bgImage(l, width = 1600, height = 900, eager = false) {
   const photo = scenePhoto(l);
   if (!photo) return '';
-  if (photo.startsWith('/')) return `<img class="bg-img" src="${attr(photo)}" alt="" width="${width}" height="${height}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" onerror="this.remove()">`;
+  if (photo.startsWith('/')) {
+    if (eager) return `<img class="bg-img" src="${attr(photo)}" alt="" width="${width}" height="${height}" fetchpriority="high" decoding="sync" onerror="this.remove()">`;
+    return `<img class="bg-img" data-src="${attr(photo)}" alt="" width="${width}" height="${height}" loading="lazy" decoding="async" onerror="this.remove()"><noscript><img class="bg-img" src="${attr(photo)}" alt="" width="${width}" height="${height}" loading="lazy" decoding="async" onerror="this.remove()"></noscript>`;
+  }
   const small = resizedPhotoUrl(photo, { width: Math.round(width / 2), height: Math.round(height / 2) });
   const large = resizedPhotoUrl(photo, { width, height });
-  return `<img class="bg-img" src="${attr(large)}" srcset="${attr(small)} ${Math.round(width / 2)}w, ${attr(large)} ${width}w" sizes="100vw" alt="" width="${width}" height="${height}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">`;
+  if (eager) return `<img class="bg-img" src="${attr(large)}" srcset="${attr(small)} ${Math.round(width / 2)}w, ${attr(large)} ${width}w" sizes="100vw" alt="" width="${width}" height="${height}" fetchpriority="high" decoding="sync" referrerpolicy="no-referrer" onerror="this.remove()">`;
+  return `<img class="bg-img" data-src="${attr(large)}" data-srcset="${attr(small)} ${Math.round(width / 2)}w, ${attr(large)} ${width}w" sizes="100vw" alt="" width="${width}" height="${height}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()"><noscript><img class="bg-img" src="${attr(large)}" srcset="${attr(small)} ${Math.round(width / 2)}w, ${attr(large)} ${width}w" sizes="100vw" alt="" width="${width}" height="${height}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()"></noscript>`;
+}
+
+function heroLcpHref() {
+  const photo = scenePhoto(heroListing());
+  if (!photo) return '';
+  return photo.startsWith('/') ? photo : resizedPhotoUrl(photo, { width: 1800, height: 1000 });
 }
 
 /* --------------------------------------------------------------- ranking */
@@ -540,8 +577,12 @@ function listingMinimap(l) {
   const label = `Map of ${l.name} in ${l.city}, ${l.stateCode}`;
   const src = `https://www.google.com/maps?q=${encodeURIComponent(query)}&amp;z=15&amp;output=embed`;
   return `<div class="listing-map">
-          <div class="listing-map-frame">
-            <iframe src="${src}" title="${attr(label)}" aria-label="${attr(label)}" width="100%" height="220" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          <div class="listing-map-frame" data-map-embed>
+            <iframe class="listing-map-js" data-map-src="${src}" title="${attr(label)}" aria-label="${attr(label)}" width="100%" height="220" referrerpolicy="no-referrer-when-downgrade"></iframe>
+            <noscript>
+              <style>.listing-map-js{display:none!important}</style>
+              <iframe src="${src}" title="${attr(label)}" aria-label="${attr(label)}" width="100%" height="220" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+            </noscript>
           </div>
           <p class="listing-map-actions">${directionsLink(l, 'Get directions')}</p>
         </div>`;
@@ -937,6 +978,7 @@ function render(meta, body, opts = {}) {
     '{{OG_TYPE}}': meta.ogType || 'website',
     '{{BODY_CLASS}}': meta.bodyClass || 'page',
     '{{HEAD_EXTRA}}': opts.headExtra || '',
+    '{{CRITICAL_CSS}}': CRITICAL_CSS,
     '{{SCRIPTS}}': opts.scripts || '',
     '{{JSONLD}}': JSON.stringify(opts.jsonld || pageJsonLd(meta)).replace(/</g, '\\u003c'),
     '{{CONTENT}}': content,
@@ -991,7 +1033,7 @@ const posts = readPageFiles(join(SRC, 'pages/blog'))
 function blogTeasers(list) {
   return `<div class="post-grid">
 ${list.map((p) => `  <article class="post-card">
-    <div class="post-card-media">${p.photo ? listingImage(p.photo, 'card') : `<img src="${FALLBACK_IMAGES[seededHash(p.meta.slug) % FALLBACK_IMAGES.length]}" alt="" width="480" height="320" loading="lazy">`}</div>
+    <div class="post-card-media">${p.photo ? listingImage(p.photo, 'card') : lazyFallbackImg(FALLBACK_IMAGES[seededHash(p.meta.slug) % FALLBACK_IMAGES.length], 480, 320)}</div>
     <div class="post-card-body">
     <p class="post-card-meta">${esc(new Date(`${p.meta.date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }))} &middot; ${esc(p.meta.readingTime)}</p>
     <h3><a href="${p.meta.path}">${esc(p.meta.h1 || p.meta.title)}</a></h3>
@@ -1371,6 +1413,7 @@ ${near.map(({ l: o, miles }) => `      <li><a href="${o.url}">${esc(o.name)}</a>
   emit(meta, body, {
     priority: 0.6,
     jsonld: pageJsonLd(meta, [business]),
+    headExtra: imagePreload(listingLcpHref(l)),
     scripts: hasListingLocation(l) ? listingMapScripts : '',
   });
 }
@@ -1776,7 +1819,7 @@ function specialityCircles() {
 ${presentCategories.map((c) => {
     const items = rankListings(withFeature(listings, c));
     const l = photoListing(items);
-    const img = l ? listingImage(l, 'thumb') : `<img src="${FALLBACK_IMAGES[seededHash(c.slug) % FALLBACK_IMAGES.length]}" alt="" width="320" height="220" loading="lazy">`;
+    const img = l ? listingImage(l, 'thumb') : lazyFallbackImg(FALLBACK_IMAGES[seededHash(c.slug) % FALLBACK_IMAGES.length], 320, 220);
     return `  <li><a href="${findPath(c)}"><span class="circle-img">${img}</span><span class="circle-label">${esc(c.short)}</span><span class="circle-count">${plural(items.length, 'shop', 'shops')}</span></a></li>`;
   }).join('\n')}
 </ul>`;
@@ -1904,6 +1947,7 @@ for (const page of staticPages) {
   emit(meta, body, {
     priority: meta.path === '/' ? 1.0 : meta.path === '/states/' ? 0.9 : 0.4,
     jsonld,
+    headExtra: meta.path === '/' ? imagePreload(heroLcpHref()) : '',
     scripts: (meta.scripts || []).map((s) => `<script src="/assets/js/${s}?v=${ASSET_VERSION}" defer></script>`).join('\n'),
   });
 }
