@@ -498,16 +498,30 @@ const listingAddressQuery = (l) => {
 };
 const hasListingLocation = (l) => hasListingCoords(l) || Boolean(listingAddressQuery(l));
 const directionsUrl = (l) => {
-  if (l.placeId) {
-    return `https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(l.name)}&amp;query_place_id=${encodeURIComponent(l.placeId)}`;
-  }
   if (hasListingCoords(l)) {
     return `https://www.google.com/maps/dir/?api=1&amp;destination=${l.lat},${l.lng}`;
   }
   const address = listingAddressQuery(l);
   return address
     ? `https://www.google.com/maps/dir/?api=1&amp;destination=${encodeURIComponent(address)}`
-    : `https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(l.name)}`;
+    : '';
+};
+const directionsData = (l) => {
+  const bits = ['data-directions'];
+  if (hasListingCoords(l)) bits.push(`data-lat="${attr(String(l.lat))}"`, `data-lng="${attr(String(l.lng))}"`);
+  const address = listingAddressQuery(l);
+  if (address) bits.push(`data-address="${attr(address)}"`);
+  if (l.name) bits.push(`data-name="${attr(l.name)}"`);
+  return bits.join(' ');
+};
+// Same-tab by default so a phone can hand off to Maps without JavaScript.
+// site.js adds target=_blank on desktop after load.
+const DIR = 'rel="nofollow"';
+const directionsLink = (l, inner, className = '') => {
+  const href = directionsUrl(l);
+  if (!href) return inner;
+  const cls = className ? ` class="${className}"` : '';
+  return `<a${cls} href="${href}" ${DIR} ${directionsData(l)}>${inner}</a>`;
 };
 const telHref = (phone) => `tel:${String(phone).replace(/[^\d+]/g, '')}`;
 const EXT = 'target="_blank" rel="nofollow noopener noreferrer"';
@@ -529,7 +543,7 @@ function listingMinimap(l) {
           <div class="listing-map-frame">
             <iframe src="${src}" title="${attr(label)}" aria-label="${attr(label)}" width="100%" height="220" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
           </div>
-          <p class="listing-map-actions"><a href="${directionsUrl(l)}" ${EXT}>Get directions</a></p>
+          <p class="listing-map-actions">${directionsLink(l, 'Get directions')}</p>
         </div>`;
 }
 
@@ -583,7 +597,7 @@ function listingStaySection(l) {
 
 function factsList(l) {
   return `<dl class="facts">
-  <div><dt>Address</dt><dd>${hasStreetAddress(l) ? `<a href="${directionsUrl(l)}" ${EXT}>${esc(addressOf(l))}</a>` : '<span class="missing">Street address not listed</span>'}</dd></div>
+  <div><dt>Address</dt><dd>${hasStreetAddress(l) ? directionsLink(l, esc(addressOf(l))) : '<span class="missing">Street address not listed</span>'}</dd></div>
   <div><dt>Phone</dt><dd>${l.phone ? `<a href="${telHref(l.phone)}">${esc(l.phone)}</a>` : '<span class="missing">Not listed</span>'}</dd></div>
   <div><dt>Website</dt><dd>${l.website ? `<a href="${attr(l.website)}" ${EXT}>${esc(websiteLabel(l.website))}</a>` : '<span class="missing">Not listed</span>'}</dd></div>
   <div><dt>Hours</dt><dd>${hoursCompact(l)}</dd></div>
@@ -687,7 +701,7 @@ function renderEntry(l, rank, { showCity = true } = {}) {
       ${chipsFor(l)}
       <div class="entry-actions">
         <a class="btn btn-primary btn-sm" href="${l.url}">Full details</a>
-        <a class="btn btn-outline btn-sm" href="${directionsUrl(l)}" ${EXT}>Directions</a>
+        ${directionsLink(l, 'Directions', 'btn btn-outline btn-sm')}
         ${l.phone ? `<a class="btn btn-ghost btn-sm" href="${telHref(l.phone)}">Call</a>` : ''}
       </div>
     </div>
@@ -1301,7 +1315,7 @@ for (const l of listings) {
         ${factsList(l)}
         ${extras.length ? `<dl class="facts">${extras.join('')}</dl>` : ''}
         <div class="entry-actions">
-          <a class="btn btn-primary btn-sm" href="${directionsUrl(l)}" ${EXT}>Get directions</a>
+          ${directionsLink(l, 'Get directions', 'btn btn-primary btn-sm')}
           ${l.phone ? `<a class="btn btn-outline btn-sm" href="${telHref(l.phone)}">Call</a>` : ''}
           ${l.website ? `<a class="btn btn-outline btn-sm" href="${attr(l.website)}" ${EXT}>Website</a>` : ''}
         </div>
@@ -1313,7 +1327,7 @@ for (const l of listings) {
 </div>
 <nav class="mobile-actions" aria-label="Quick actions">
   ${l.phone ? `<a href="${telHref(l.phone)}">Call</a>` : ''}
-  <a href="${directionsUrl(l)}" ${EXT}>Directions</a>
+  ${directionsLink(l, 'Directions')}
   ${l.website ? `<a href="${attr(l.website)}" ${EXT}>Website</a>` : `<a href="${cityPath(l.state, l.city)}">More in ${esc(l.city)}</a>`}
 </nav>
 ${listingStaySection(l)}

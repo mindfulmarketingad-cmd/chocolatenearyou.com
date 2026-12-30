@@ -1,4 +1,4 @@
-/* Site-wide: mobile nav, today's row in hours tables, AdSense slot init. */
+/* Site-wide: mobile nav, today's row in hours tables, AdSense slot init, directions links. */
 (function () {
   'use strict';
 
@@ -43,4 +43,46 @@
   for (var i = 0; i < slots.length; i++) {
     try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) { /* blocked */ }
   }
+
+  // Directions: default href is Google Maps. iPhone/iPad rewrite to Apple Maps.
+  // Mobile stays in the same tab so the OS can open the native app.
+  var ua = navigator.userAgent || '';
+  var appleMaps = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var mobileMaps = appleMaps || /Android/i.test(ua) || (navigator.userAgentData && navigator.userAgentData.mobile) || /Mobi|Mobile|webOS|BlackBerry|Opera Mini/i.test(ua);
+
+  function appleDirectionsHref(link) {
+    var lat = link.getAttribute('data-lat');
+    var lng = link.getAttribute('data-lng');
+    var address = link.getAttribute('data-address') || '';
+    var name = link.getAttribute('data-name') || '';
+    var dest = '';
+    if (lat && lng && isFinite(Number(lat)) && isFinite(Number(lng))) dest = lat + ',' + lng;
+    else if (address) dest = encodeURIComponent(address);
+    if (!dest) return '';
+    var href = 'https://maps.apple.com/?daddr=' + dest;
+    if (name) href += '&q=' + encodeURIComponent(name);
+    return href;
+  }
+
+  function enhanceDirections(root) {
+    var links = (root || document).querySelectorAll('a[data-directions]');
+    for (var d = 0; d < links.length; d++) {
+      var link = links[d];
+      if (appleMaps) {
+        var appleHref = appleDirectionsHref(link);
+        if (appleHref) link.setAttribute('href', appleHref);
+      }
+      if (mobileMaps) {
+        link.removeAttribute('target');
+      } else {
+        link.setAttribute('target', '_blank');
+        var rel = link.getAttribute('rel') || '';
+        if ((' ' + rel + ' ').indexOf(' noopener ') === -1) rel += (rel ? ' ' : '') + 'noopener';
+        if ((' ' + rel + ' ').indexOf(' noreferrer ') === -1) rel += ' noreferrer';
+        link.setAttribute('rel', rel.trim());
+      }
+    }
+  }
+
+  enhanceDirections(document);
 })();
