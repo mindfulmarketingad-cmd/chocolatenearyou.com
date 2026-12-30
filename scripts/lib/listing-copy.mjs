@@ -118,102 +118,102 @@ function sentencesFor(listing, nearby) {
   const out = [];
 
   const openers = [
-    `${name} is listed in ${city}, ${state}${street ? ` at ${street}` : ''}.`,
-    `Shoppers looking in ${city}, ${st} will find ${name}${street ? ` on ${street}` : ` in ${city}`}.`,
-    `This directory entry covers ${name}, a ${category || 'listed business'} in ${city}, ${state}${street ? ` at ${street}` : ''}.`,
-    `${name} appears in our ${city} listings for ${state}${address ? `, with the address ${address}` : ''}.`,
-    `In ${city}, ${state}, ${name} is one of the businesses recorded${street ? ` at ${street}` : ''}.`,
-    `${city}, ${st} is the city on file for ${name}${listing.postalCode ? `, ZIP ${listing.postalCode}` : ''}${street ? `, at ${street}` : ''}.`,
-    `The public listing for ${name} places it in ${city}, ${state}${street ? ` at ${street}` : ''}.`,
-    `${name} is recorded for ${city}, ${state}${category ? ` under the Google category ${category}` : ''}${street ? ` at ${street}` : ''}.`,
+    `${name} is a ${category || 'shop'} in ${city}, ${state}${street ? `, at ${street}` : ''}.`,
+    `If you are looking for chocolate or candy in ${city}, ${st}, ${name} is listed${street ? ` at ${street}` : ` in town`}.`,
+    `${name} sits in ${city}, ${state}${address ? ` at ${address}` : ''}.`,
+    `In ${city}, ${state}, ${name} is listed${street ? ` at ${street}` : ''}${listing.postalCode ? ` (ZIP ${listing.postalCode})` : ''}.`,
+    `${city} visitors can find ${name}${street ? ` on ${street}` : ''} in ${state}.`,
+    `The public listing places ${name} in ${city}, ${state}${street ? ` at ${street}` : ''}.`,
+    `${name} is one of the ${city} shops in this ${state} directory${street ? `, with the street address ${street}` : ''}.`,
+    `For ${city}, ${st}, the listing for ${name}${category ? ` is categorized as a ${category}` : ''}${street ? ` at ${street}` : ''}.`,
   ];
   const opener = pick(`${seed}:open`, openers);
   out.push(opener);
 
   if (category && extraTypes.length) {
     const catLines = [
-      `Google currently classifies the business as a ${category}, and the subtypes also mention ${joinNatural(extraTypes.slice(0, 3).map((s) => s.toLowerCase()))}.`,
-      `The category on file is ${category}. Additional subtypes listed are ${joinNatural(extraTypes.slice(0, 4).map((s) => s.toLowerCase()))}.`,
-      `Its Google category reads ${category}, with related subtypes ${joinNatural(extraTypes.slice(0, 3).map((s) => s.toLowerCase()))}.`,
-      `According to the category data, ${name} is tagged as a ${category} and also as ${joinNatural(extraTypes.slice(0, 2).map((s) => s.toLowerCase()))}.`,
+      `Google classifies the ${city} shop as a ${category}, and the subtypes also mention ${joinNatural(extraTypes.slice(0, 3).map((s) => s.toLowerCase()))}.`,
+      `In ${city}, the Google category is ${category}, with additional subtypes ${joinNatural(extraTypes.slice(0, 4).map((s) => s.toLowerCase()))}.`,
+      `Alongside ${category}, the ${city} listing subtypes include ${joinNatural(extraTypes.slice(0, 3).map((s) => s.toLowerCase()))}.`,
+      `${name} in ${city} is tagged as a ${category} and also as ${joinNatural(extraTypes.slice(0, 2).map((s) => s.toLowerCase()))}.`,
     ];
     out.push(pick(`${seed}:cat`, catLines));
   } else if (category && !opener.toLowerCase().includes(category)) {
     out.push(pick(`${seed}:catonly`, [
-      `Google currently classifies the business as a ${category}.`,
-      `The category on file is ${category}.`,
-      `Its Google category reads ${category}.`,
+      `Google classifies the business as a ${category}.`,
+      `The Google category for this shop is ${category}.`,
+      `It is listed under the category ${category}.`,
     ]));
   }
 
   if (listing.rating) {
     const reviews = listing.reviews ? `${listing.reviews.toLocaleString('en-US')} Google review${listing.reviews === 1 ? '' : 's'}` : null;
     const ratingLines = [
-      `The Google rating on file is ${listing.rating.toFixed(1)} out of 5${reviews ? ` from ${reviews}` : ''}.`,
-      `${name} shows a ${listing.rating.toFixed(1)} average${reviews ? ` across ${reviews}` : ' on Google'}.`,
-      `Visitors have left a ${listing.rating.toFixed(1)} Google score${reviews ? `, based on ${reviews}` : ''}.`,
-      `On Google, the recorded average is ${listing.rating.toFixed(1)}${reviews ? ` from ${reviews}` : ''}.`,
+      `It has a ${listing.rating.toFixed(1)} out of 5 Google rating${reviews ? ` from ${reviews}` : ''}.`,
+      `${name} averages ${listing.rating.toFixed(1)} stars${reviews ? ` across ${reviews}` : ' on Google'}.`,
+      `The Google score is ${listing.rating.toFixed(1)}${reviews ? `, based on ${reviews}` : ''}.`,
+      `Shoppers have given it a ${listing.rating.toFixed(1)} average${reviews ? ` from ${reviews}` : ''}.`,
     ];
     let rating = pick(`${seed}:rate`, ratingLines);
     if (fiveShare != null) {
       rating += pick(`${seed}:five`, [
-        ` ${fiveShare}% of the star ratings in the breakdown are five-star reviews.`,
-        ` The star breakdown shows ${fiveShare}% five-star ratings.`,
-        ` Five-star ratings make up ${fiveShare}% of the recorded review spread.`,
+        ` ${fiveShare}% of those Google reviews are five stars.`,
+        ` Five-star ratings make up ${fiveShare}% of the review breakdown.`,
+        ` The star breakdown is ${fiveShare}% five-star reviews.`,
       ]);
     }
     out.push(rating);
   } else {
     out.push(pick(`${seed}:norate`, [
-      `No Google rating is on file for ${name} yet.`,
-      `${name} does not have a Google rating in the current data.`,
-      `A Google rating has not been recorded for this listing.`,
+      `No Google rating is listed for ${name} yet.`,
+      `${name} does not have a Google rating in the current listing.`,
+      `A Google rating is not available for this shop yet.`,
     ]));
   }
 
   if (hours) {
     const hourLines = [
-      `Listed hours are ${hours}.`,
-      `The hours on file read ${hours}.`,
-      `Opening times currently listed: ${hours}.`,
-      `Hours from the public listing: ${hours}.`,
+      `Listed hours for the ${city} shop are ${hours}.`,
+      `${name} in ${city} lists hours as ${hours}.`,
+      `Opening times currently listed in ${city} are ${hours}.`,
+      `Hours from the ${city} public listing are ${hours}.`,
     ];
     let hourSentence = pick(`${seed}:hours`, hourLines);
     if (closed.length && closed.length < 7 && hash(`${seed}:closedbit`) % 2 === 0) {
-      hourSentence += ` The listing shows the shop closed on ${joinNatural(closed.map((d) => `${cap(d)}s`))}.`;
+      hourSentence += ` It is listed as closed on ${joinNatural(closed.map((d) => `${cap(d)}s`))}.`;
     } else if (openDays === 7 && hash(`${seed}:sevenday`) % 3 === 0) {
-      hourSentence += ' Hours are listed for all seven days of the week.';
+      hourSentence += ' Hours are posted for all seven days of the week.';
     }
     out.push(hourSentence);
   } else {
     out.push(pick(`${seed}:nohours`, [
-      `Hours are not listed for ${name}, so it is worth calling ahead before a visit.`,
-      `No opening hours are recorded for this listing.`,
-      `${name} has no hours on file in the current data.`,
+      `Hours are not listed for ${name}, so call ahead before you go.`,
+      `No opening hours are published for this shop.`,
+      `${name} has no hours in the current listing.`,
     ]));
   }
 
   if (features.length) {
     out.push(pick(`${seed}:feat`, [
-      `Speciality tags drawn from the listing data include ${joinNatural(features.slice(0, 3).map((f) => f.toLowerCase()))}.`,
-      `The tags associated with this record are ${joinNatural(features.slice(0, 3).map((f) => f.toLowerCase()))}.`,
-      `From the category and listing text, the directory tags this shop for ${joinNatural(features.slice(0, 3).map((f) => f.toLowerCase()))}.`,
+      `The listing points to ${joinNatural(features.slice(0, 3).map((f) => f.toLowerCase()))}.`,
+      `Speciality tags for this shop include ${joinNatural(features.slice(0, 3).map((f) => f.toLowerCase()))}.`,
+      `Based on its Google category, this shop is grouped with ${joinNatural(features.slice(0, 3).map((f) => f.toLowerCase()))}.`,
     ]));
   }
 
   if (services.length) {
     out.push(pick(`${seed}:svc`, [
-      `Service options marked on the listing include ${joinNatural(services.slice(0, 4).map((s) => s.toLowerCase()))}.`,
-      `The about data lists these service options: ${joinNatural(services.slice(0, 4).map((s) => s.toLowerCase()))}.`,
-      `Recorded service options are ${joinNatural(services.slice(0, 4).map((s) => s.toLowerCase()))}.`,
+      `Service options on the listing include ${joinNatural(services.slice(0, 4).map((s) => s.toLowerCase()))}.`,
+      `The shop lists these service options: ${joinNatural(services.slice(0, 4).map((s) => s.toLowerCase()))}.`,
+      `Available service options include ${joinNatural(services.slice(0, 4).map((s) => s.toLowerCase()))}.`,
     ]));
   }
 
   if (payments.length) {
     out.push(pick(`${seed}:pay`, [
-      `Payment methods noted on the listing include ${joinNatural(payments.slice(0, 4).map((s) => s.toLowerCase()))}.`,
-      `The listing records payment options such as ${joinNatural(payments.slice(0, 4).map((s) => s.toLowerCase()))}.`,
-      `Accepted payment methods on file: ${joinNatural(payments.slice(0, 4).map((s) => s.toLowerCase()))}.`,
+      `Payment methods listed include ${joinNatural(payments.slice(0, 4).map((s) => s.toLowerCase()))}.`,
+      `The shop notes payment options such as ${joinNatural(payments.slice(0, 4).map((s) => s.toLowerCase()))}.`,
+      `Accepted payments include ${joinNatural(payments.slice(0, 4).map((s) => s.toLowerCase()))}.`,
     ]));
   }
 
@@ -230,18 +230,18 @@ function sentencesFor(listing, nearby) {
   }
   if (contactBits.length) {
     out.push(pick(`${seed}:contact`, [
-      `Contact details on file include ${joinNatural(contactBits)}.`,
-      `${name} lists ${joinNatural(contactBits)} in the current data.`,
-      `You can use the ${joinNatural(contactBits)} recorded for this listing.`,
+      `Contact details for the ${city} shop include ${joinNatural(contactBits)}.`,
+      `${name} in ${city} lists ${joinNatural(contactBits)}.`,
+      `You can reach the ${city} shop through the ${joinNatural(contactBits)}.`,
     ]));
   } else {
-    out.push(`No phone number or website is listed for ${name} in the current data.`);
+    out.push(`No phone number or website is listed for ${name}.`);
   }
 
   if (listing.verified && hash(`${seed}:ver`) % 3 === 0) {
     out.push(pick(`${seed}:verline`, [
       `The Google listing is marked verified.`,
-      `This record is flagged as a verified Google listing.`,
+      `Google marks this business listing as verified.`,
     ]));
   }
 
@@ -252,24 +252,24 @@ function sentencesFor(listing, nearby) {
       return `${n.name}${miles}${rating}`;
     });
     out.push(pick(`${seed}:near`, [
-      `Other listings in ${city} include ${joinNatural(nearBits)}.`,
-      `Nearby shops recorded in the same city include ${joinNatural(nearBits)}.`,
-      `In ${city}, other directory entries include ${joinNatural(nearBits)}.`,
-      `Same-city listings close to this record include ${joinNatural(nearBits)}.`,
+      `Other chocolate and candy shops in ${city} include ${joinNatural(nearBits)}.`,
+      `Nearby shops in the same city include ${joinNatural(nearBits)}.`,
+      `In ${city}, other listed shops include ${joinNatural(nearBits)}.`,
+      `Close to this address, ${city} also lists ${joinNatural(nearBits)}.`,
     ]));
   } else {
     out.push(pick(`${seed}:alone`, [
       `No other chocolate shop is currently listed in ${city}, ${state}.`,
-      `${name} is the only directory listing currently recorded for ${city}.`,
-      `The ${city} city page does not currently list another shop beside this record.`,
+      `${name} is the only shop currently listed for ${city}.`,
+      `This is the only ${city} listing in the directory right now.`,
     ]));
   }
 
   out.push(pick(`${seed}:close`, [
-    `Details above come only from the public listing fields stored for ${name}.`,
-    `This paragraph restates the address, category, rating, hours and contact fields on file for ${name} in ${city}.`,
-    `Use the hours, phone and map on this page, which are taken from the same listing record for ${name}.`,
-    `Nothing in this summary goes beyond the stored listing data for ${name} in ${city}, ${st}.`,
+    `Check the hours and map on this page before visiting ${name} in ${city}.`,
+    `Use the hours, phone number and directions on this page when you plan a stop at ${name} in ${city}.`,
+    `The details above come from the public listing for ${name} in ${city}, ${st}.`,
+    `Confirm hours with the shop, since the listing for ${name} can change.`,
   ]));
 
   return out.map(tidy).filter(Boolean);
@@ -290,14 +290,14 @@ export function generateListingAbout(listing, nearby = []) {
   let words = wordCount(text);
 
   const extras = [];
-  if (listing.street && !text.includes(listing.street)) extras.push(`The street address on file is ${listing.street}.`);
-  if (listing.postalCode && !text.includes(String(listing.postalCode))) extras.push(`The ZIP code recorded is ${listing.postalCode}.`);
-  if (listing.timeZone) extras.push(`The time zone on file is ${listing.timeZone.replace(/_/g, ' ')}.`);
+  if (listing.street && !text.includes(listing.street)) extras.push(`The street address is ${listing.street}.`);
+  if (listing.postalCode && !text.includes(String(listing.postalCode))) extras.push(`The ZIP code is ${listing.postalCode}.`);
+  if (listing.timeZone) extras.push(`The shop's listed time zone is ${listing.timeZone.replace(/_/g, ' ')}.`);
   if (listing.businessStatus && listing.businessStatus !== 'OPERATIONAL') {
-    extras.push(`The business status on file is ${listing.businessStatus.toLowerCase().replace(/_/g, ' ')}.`);
+    extras.push(`The business status is ${listing.businessStatus.toLowerCase().replace(/_/g, ' ')}.`);
   }
-  if (listing.fullAddress) extras.push(`The full address on file is ${listing.fullAddress}.`);
-  if (listing.stateCode) extras.push(`The state code recorded for this listing is ${listing.stateCode}.`);
+  if (listing.fullAddress && !text.includes(listing.fullAddress)) extras.push(`The full address is ${listing.fullAddress}.`);
+  extras.push(`This ${listing.city} listing is part of the ${listing.state} chocolate shop directory.`);
 
   let extraIdx = 0;
   while (words < 80 && extraIdx < extras.length) {
