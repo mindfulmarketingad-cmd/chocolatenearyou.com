@@ -17,6 +17,8 @@ import {
 import { resolve, dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { slugify, DAYS, stripEmoji } from './lib/listings.mjs';
+import { isGeneralRetailer } from './lib/retailers.mjs';
+import { generateListingAbout, wordCount } from './lib/listing-copy.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(ROOT, 'src');
@@ -361,7 +363,7 @@ function photoListing(items) {
 }
 let photoPool = null;
 function poolListing(seed) {
-  if (!photoPool) photoPool = rankListings(listings.filter((l) => scenePhoto(l) && !l.sample)).slice(0, 300);
+  if (!photoPool) photoPool = rankListings(hubListings.filter((l) => scenePhoto(l) && !l.sample)).slice(0, 300);
   return photoPool.length ? photoPool[seededHash(seed) % photoPool.length] : null;
 }
 
@@ -439,20 +441,44 @@ for (const l of rankListings(listings)) {
   l.url = `/${key}/${s}/`;
 }
 
+for (const l of listings) l.generalRetailer = isGeneralRetailer(l);
+const hubListings = listings.filter((l) => !l.generalRetailer);
+const retailerListings = listings.filter((l) => l.generalRetailer);
+
+// Re-score after dropping general retailers so hub ranking is based on
+// chocolate shops, chocolatiers and candy stores only.
+const ratedHub = hubListings.filter((l) => l.rating && l.reviews);
+const hubMean = ratedHub.length
+  ? ratedHub.reduce((s, l) => s + l.rating * l.reviews, 0) / ratedHub.reduce((s, l) => s + l.reviews, 0)
+  : globalMean;
+for (const l of listings) {
+  if (!l.rating) l.score = 0;
+  else {
+    const v = l.reviews || 0;
+    l.score = (v / (v + RANK_PRIOR_REVIEWS)) * l.rating + (RANK_PRIOR_REVIEWS / (v + RANK_PRIOR_REVIEWS)) * hubMean;
+  }
+}
+
 /* -------------------------------------------------------- data aggregates */
 
-const byState = new Map();
-const byCity = new Map();
-for (const l of listings) {
-  if (!byState.has(l.state)) byState.set(l.state, []);
-  byState.get(l.state).push(l);
-  const key = `${l.state}|${l.city}`;
-  if (!byCity.has(key)) byCity.set(key, []);
-  byCity.get(key).push(l);
+function indexListings(items) {
+  const stateMap = new Map();
+  const cityMap = new Map();
+  for (const l of items) {
+    if (!stateMap.has(l.state)) stateMap.set(l.state, []);
+    stateMap.get(l.state).push(l);
+    const key = `${l.state}|${l.city}`;
+    if (!cityMap.has(key)) cityMap.set(key, []);
+    cityMap.get(key).push(l);
+  }
+  for (const [k, v] of stateMap) stateMap.set(k, rankListings(v));
+  for (const [k, v] of cityMap) cityMap.set(k, rankListings(v));
+  return { stateMap, cityMap };
 }
-for (const [k, v] of byState) byState.set(k, rankListings(v));
-for (const [k, v] of byCity) byCity.set(k, rankListings(v));
-const stateNames = [...byState.keys()].sort();
+
+const { stateMap: byStateAll, cityMap: byCityAll } = indexListings(listings);
+const { stateMap: byState, cityMap: byCity } = indexListings(hubListings);
+const stateNames = [...byStateAll.keys()].sort();
 
 const realCount = (items) => items.filter((l) => !l.sample).length;
 const citiesIn = (stateName) =>
@@ -465,31 +491,44 @@ const centroid = (items) => ({
   lat: items.reduce((s, l) => s + l.lat, 0) / items.length,
   lng: items.reduce((s, l) => s + l.lng, 0) / items.length,
 });
-const cityCentroids = new Map([...byCity].map(([k, items]) => [k, centroid(items)]));
-const stateCentroids = new Map([...byState].map(([k, items]) => [k, centroid(items)]));
+const cityCentroids = new Map([...byCityAll].map(([k, items]) => [k, centroid(items)]));
+const stateCentroids = new Map([...byStateAll].map(([k, items]) => [k, centroid(items)]));
 
 function nearbyCities(stateName, cityName, count) {
   const own = cityCentroids.get(`${stateName}|${cityName}`);
-  return [...cityCentroids.entries()]
+  if (!own) return [];
+  return [...byCity.entries()]
     .filter(([k]) => k !== `${stateName}|${cityName}` && k.startsWith(`${stateName}|`))
-    .map(([k, c]) => ({ city: k.split('|')[1], miles: haversineMiles(own.lat, own.lng, c.lat, c.lng), n: byCity.get(k).length }))
+    .map(([k, items]) => {
+      const c = cityCentroids.get(k);
+      return { city: k.split('|')[1], miles: haversineMiles(own.lat, own.lng, c.lat, c.lng), n: items.length };
+    })
     .sort((a, b) => a.miles - b.miles)
     .slice(0, count);
 }
 
 function nearbyStates(stateName, count) {
   const own = stateCentroids.get(stateName);
+  if (!own) return [];
   return stateNames
-    .filter((s) => s !== stateName)
+    .filter((s) => s !== stateName && stateCentroids.has(s))
     .map((s) => ({ state: s, miles: haversineMiles(own.lat, own.lng, stateCentroids.get(s).lat, stateCentroids.get(s).lng) }))
     .sort((a, b) => a.miles - b.miles)
     .slice(0, count);
 }
 
 function nearbyListings(l, count) {
-  return byState.get(l.state)
+  return (byState.get(l.state) || [])
     .filter((o) => o !== l)
     .map((o) => ({ l: o, miles: haversineMiles(l.lat, l.lng, o.lat, o.lng) }))
+    .sort((a, b) => a.miles - b.miles)
+    .slice(0, count);
+}
+
+function sameCityNearby(l, count = 3) {
+  return (byCity.get(`${l.state}|${l.city}`) || [])
+    .filter((o) => o !== l)
+    .map((o) => ({ name: o.name, city: o.city, rating: o.rating, miles: haversineMiles(l.lat, l.lng, o.lat, o.lng) }))
     .sort((a, b) => a.miles - b.miles)
     .slice(0, count);
 }
@@ -497,7 +536,7 @@ function nearbyListings(l, count) {
 const catFor = (feature) => categories.find((c) => c.feature === feature);
 const withFeature = (items, cat) => items.filter((l) => (l.features || []).includes(cat.feature));
 
-const stats = { listings: listings.length, states: byState.size, cities: byCity.size };
+const stats = { listings: hubListings.length, states: byState.size, cities: byCity.size };
 
 /* ---------------------------------------------------------- shared blocks */
 
@@ -1135,7 +1174,7 @@ const dataDate = (data.exportedAt || data.importedAt || `${BUILD_DATE}T00:00:00Z
 
 for (const stateName of stateNames) {
   for (const type of LISTICLE_TYPES) {
-    const pool = byState.get(stateName).filter((l) => !l.sample && type.match(l));
+    const pool = (byState.get(stateName) || []).filter((l) => !l.sample && type.match(l));
     if (pool.length < LISTICLE_MIN) continue;
     const top = pool.slice(0, LISTICLE_MAX);
     const x = top.length;
@@ -1191,14 +1230,14 @@ for (const post of listiclePosts) {
     },
     {
       q: `Where can I see every ${type.lower.replace(/s$/, '')} in ${stateName}?`,
-      a: `The ${stateName} chocolate shop directory lists all ${num(byState.get(stateName).length)} shops we track there, with filters, a city breakdown and an open-now toggle.`,
-      aHtml: `The <a href="${hub}">${esc(stateName)} chocolate shop directory</a> lists all ${num(byState.get(stateName).length)} shops we track there, with filters, a city breakdown and an open-now toggle.`,
+      a: `The ${stateName} chocolate shop directory lists all ${num((byState.get(stateName) || []).length)} shops we track there, with filters, a city breakdown and an open-now toggle.`,
+      aHtml: `The <a href="${hub}">${esc(stateName)} chocolate shop directory</a> lists all ${num((byState.get(stateName) || []).length)} shops we track there, with filters, a city breakdown and an open-now toggle.`,
     },
   ];
 
   const body = `<p class="byline">By the ${SITE_NAME} editors &middot; Updated <time datetime="${dataDate}">${new Date(`${dataDate}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</time></p>
 <p>${intro}</p>
-<p class="callout-inline">Want the full list instead of the top ${x}? See <a href="${hub}">all ${plural(byState.get(stateName).length, 'chocolate shop', 'chocolate shops')} in ${esc(stateName)}</a>, ranked and filterable by city.</p>
+<p class="callout-inline">Want the full list instead of the top ${x}? See <a href="${hub}">all ${plural((byState.get(stateName) || []).length, 'chocolate shop', 'chocolate shops')} in ${esc(stateName)}</a>, ranked and filterable by city.</p>
 ${renderAdSlot('display')}
 <h2>At a glance</h2>
 <div class="table-scroll"><table class="compare">
@@ -1434,7 +1473,7 @@ for (const l of listings) {
     h1: l.name,
     layout: 'raw',
     bodyClass: 'page listing-page',
-    noindex: l.sample,
+    noindex: l.sample || l.generalRetailer,
     trail: [
       { label: 'States', href: '/states/' },
       { label: l.state, href: statePath(l.state) },
@@ -1445,9 +1484,15 @@ for (const l of listings) {
 
   const cats = (l.features || []).map(catFor).filter(Boolean);
   const near = nearbyListings(l, 6);
-  const cityItems = byCity.get(`${l.state}|${l.city}`);
+  const cityItems = byCity.get(`${l.state}|${l.city}`) || [];
+  const stateItems = byState.get(l.state) || [];
   const cityRank = cityItems.indexOf(l) + 1;
-  const stateRank = byState.get(l.state).indexOf(l) + 1;
+  const stateRank = stateItems.indexOf(l) + 1;
+  const aboutCopy = l.description ? '' : generateListingAbout(l, sameCityNearby(l, 3));
+  if (aboutCopy) {
+    const words = wordCount(aboutCopy);
+    if (words < 80 || words > 150) throw new Error(`Generated about for ${l.name} is ${words} words`);
+  }
   const faq = listingFaq(l);
   const extras = [];
   if (l.priceRange) extras.push(`<div><dt>Price range</dt><dd>${esc(l.priceRange)}</dd></div>`);
@@ -1461,7 +1506,9 @@ for (const l of listings) {
     ${l.sample ? '<p class="notice">This is a placeholder listing used to test the site before real data is imported. It is not a real business.</p>' : ''}
     <h1>${esc(l.name)}</h1>
     <p class="entry-meta">${ratingHtml(l, { long: true })}<span class="entry-place">${esc(l.city)}, ${esc(l.state)}</span></p>
-    <p class="lede">Ranked #${stateRank} of ${num(byState.get(l.state).length)} in <a href="${statePath(l.state)}">${esc(l.state)}</a> and #${cityRank} of ${num(cityItems.length)} in <a href="${cityPath(l.state, l.city)}">${esc(l.city)}</a> on our list.</p>
+    <p class="lede">${l.generalRetailer
+      ? `This listing stays online for reference and is not featured on the <a href="${cityPath(l.state, l.city)}">${esc(l.city)}</a> or <a href="${statePath(l.state)}">${esc(l.state)}</a> chocolate shop lists.`
+      : `Ranked #${stateRank} of ${num(stateItems.length)} in <a href="${statePath(l.state)}">${esc(l.state)}</a> and #${cityRank} of ${num(cityItems.length)} in <a href="${cityPath(l.state, l.city)}">${esc(l.city)}</a> on our list.`}</p>
   </div>
 </div>
 <div class="section">
@@ -1469,7 +1516,7 @@ for (const l of listings) {
     <article class="detail-main prose">
       <figure class="detail-hero">${listingImage(l, 'hero', { eager: true })}</figure>
       <h2>About ${esc(l.name)}</h2>
-      <p>${summaryHtml(l, stateRank)}</p>
+      ${aboutCopy ? `<p class="listing-about">${esc(aboutCopy)}</p>` : `<p>${summaryHtml(l, Math.max(stateRank, 1))}</p>`}
       ${l.category ? `<p>Google lists it as: ${esc(l.category.charAt(0).toUpperCase() + l.category.slice(1))}${l.subtypes && l.subtypes !== l.category ? ` (${esc(l.subtypes)})` : ''}.</p>` : ''}
       ${cats.length ? `<p>Browse similar shops: ${cats.map((c) => `<a href="${findStatePath(c, l.state)}">${esc(c.name.toLowerCase())} in ${esc(l.state)}</a>`).join(', ')}.</p>` : ''}
       ${renderAdSlot('display')}
@@ -1509,7 +1556,7 @@ ${listingStaySection(l)}
     <ol class="mini-list">
 ${near.map(({ l: o, miles }) => `      <li><a href="${o.url}">${esc(o.name)}</a> <span>${esc(o.city)} &middot; ${miles < 0.1 ? 'under 0.1' : miles.toFixed(1)} mi${o.rating ? ` &middot; ${o.rating.toFixed(1)} rating` : ''}</span></li>`).join('\n')}
     </ol>
-    <p><a href="${cityPath(l.state, l.city)}">${cityItems.length === 1 ? 'Chocolate shops' : `All ${plural(cityItems.length, 'chocolate shop', 'chocolate shops')}`} in ${esc(l.city)}</a> &middot; <a href="${statePath(l.state)}">All of ${esc(l.state)}</a> &middot; <a href="${mapPath(l.state)}">${esc(l.state)} map</a></p>
+    <p><a href="${cityPath(l.state, l.city)}">${cityItems.length <= 1 ? 'Chocolate shops' : `All ${plural(cityItems.length, 'chocolate shop', 'chocolate shops')}`} in ${esc(l.city)}</a> &middot; <a href="${statePath(l.state)}">All of ${esc(l.state)}</a> &middot; <a href="${mapPath(l.state)}">${esc(l.state)} map</a></p>
   </div>
 </div>`;
 
@@ -1601,7 +1648,7 @@ function stateFaq(stateName, items, f) {
 }
 
 for (const stateName of stateNames) {
-  const items = byState.get(stateName);
+  const items = byState.get(stateName) || [];
   const path = statePath(stateName);
   const f = stateFacts(stateName, items);
   const n = items.length;
@@ -1732,27 +1779,37 @@ ${stateListicles.get(stateName).map((p) => `      <li><a href="${p.path}">${esc(
 
 /* --- city hubs ------------------------------------------------------------ */
 
-for (const [key, items] of byCity) {
+for (const [key, allItems] of byCityAll) {
+  const items = byCity.get(key) || [];
   const [stateName, cityName] = key.split('|');
-  const ST = items[0].stateCode;
+  const ST = (items[0] || allItems[0]).stateCode;
   const path = cityPath(stateName, cityName);
   const n = items.length;
   const shops = n === 1 ? 'Chocolate Shop' : 'Chocolate Shops';
   const real = realCount(items);
   const meta = {
     path,
-    title: fitTitle([
+    title: fitTitle(n ? [
       `Chocolate Near Me in ${cityName}, ${ST}: ${n} Top ${shops}`,
       `Chocolate Near Me: ${n} ${shops} in ${cityName}, ${ST}`,
       `Chocolate Shops in ${cityName}, ${ST} (${n})`,
       `Chocolate in ${cityName}, ${ST}`,
+    ] : [
+      `Chocolate shops in ${cityName}, ${ST}`,
+      `Chocolate in ${cityName}, ${ST}`,
     ]),
     description: fitDescription(
-      `Chocolate near you in ${cityName}, ${stateName}: ${plural(n, 'chocolate shop', 'chocolate shops and chocolatiers')} ranked by Google rating`,
-      [', with hours, phone numbers, addresses and websites', '. See who is open today.', ` Updated ${MONTH_YEAR}.`],
+      n
+        ? `Chocolate near you in ${cityName}, ${stateName}: ${plural(n, 'chocolate shop', 'chocolate shops and chocolatiers')} ranked by Google rating`
+        : `Chocolate shops in ${cityName}, ${stateName}: this city page currently has no chocolate shop listings`,
+      n
+        ? [', with hours, phone numbers, addresses and websites', '. See who is open today.', ` Updated ${MONTH_YEAR}.`]
+        : ['. Browse nearby cities for chocolatiers and candy stores.', ` Updated ${MONTH_YEAR}.`],
       [' Directions included.', ' Free and independent.']
     ),
-    h1: `Chocolate Near Me in ${cityName}, ${ST}: ${n} Top ${shops}`,
+    h1: n
+      ? `Chocolate Near Me in ${cityName}, ${ST}: ${n} Top ${shops}`
+      : `Chocolate shops in ${cityName}, ${ST}`,
     layout: 'raw',
     nav: 'states',
     noindex: real < CITY_INDEX_MIN,
@@ -1764,18 +1821,20 @@ for (const [key, items] of byCity) {
   const presentCats = categories.map((c) => ({ c, n: withFeature(items, c).length })).filter((x) => x.n);
   const top = items.find((l) => l.rating && !l.sample);
 
-  const cityLede = `${n === 1 ? `The one chocolate shop we track in ${esc(cityName)} so far` : `All ${num(n)} chocolate shops we track in ${esc(cityName)}`}, ranked by Google rating weighted by review count.${top ? ` ${esc(top.name)} currently leads with a ${top.rating.toFixed(1)}.` : ''} Hours, phone numbers, addresses and websites are below, and missing details are marked as missing.`;
+  const cityLede = n
+    ? `${n === 1 ? `The one chocolate shop we track in ${esc(cityName)} so far` : `All ${num(n)} chocolate shops we track in ${esc(cityName)}`}, ranked by Google rating weighted by review count.${top ? ` ${esc(top.name)} currently leads with a ${top.rating.toFixed(1)}.` : ''} Hours, phone numbers, addresses and websites are below, and missing details are marked as missing.`
+    : `No chocolate shops are currently listed in ${esc(cityName)}. Nearby city pages still list chocolatiers and candy stores in ${esc(stateName)}.`;
   const body = `${pageHead({ ...meta, lede: cityLede, eyebrow: `${esc(cityName)}, ${esc(stateName)}` }, {
-    feature: featureFigure(photoListing(items) || photoListing(byState.get(stateName)), path),
-    notice: real === 0 ? '<p class="notice">Placeholder data: these listings are stand-ins until the real Outscraper export is imported.</p>' : '',
+    feature: featureFigure(photoListing(items) || photoListing(byState.get(stateName) || []), path),
+    notice: real === 0 && n === 0 && allItems.some((l) => l.sample) ? '<p class="notice">Placeholder data: these listings are stand-ins until the real Outscraper export is imported.</p>' : '',
     after: presentCats.length ? `<ul class="chips">${presentCats.map(({ c, n: cn }) => `<li><a class="chip" href="${findStatePath(c, stateName)}">${esc(c.short)} <span>${num(cn)}</span></a></li>`).join('')}</ul>` : '',
   })}
 <div class="section">
   <div class="wrap">
     ${n > 3 ? hubToolbar(items, { cityFilter: false }) : ''}
-    <ol class="entries" data-hub-list>
+    ${n ? `<ol class="entries" data-hub-list>
 ${listWithAds(entries)}
-    </ol>
+    </ol>` : '<p>No chocolate shops are listed in this city right now.</p>'}
     <p class="empty" data-filter-empty hidden>No shops match that search.</p>
   </div>
 </div>
@@ -1785,7 +1844,7 @@ ${listWithAds(entries)}
     <ul class="city-grid">
 ${near.map((c) => `      <li><a href="${cityPath(stateName, c.city)}">${esc(c.city)}</a> <span>${num(c.n)} &middot; ${Math.round(c.miles)} mi</span></li>`).join('\n')}
     </ul>` : ''}
-    <p><a href="${statePath(stateName)}">See all ${plural(byState.get(stateName).length, 'chocolate shop', 'chocolate shops')} in ${esc(stateName)}</a> &middot; <a href="${mapPath(stateName)}">${esc(stateName)} map</a></p>
+    <p><a href="${statePath(stateName)}">See all ${plural((byState.get(stateName) || []).length, 'chocolate shop', 'chocolate shops')} in ${esc(stateName)}</a> &middot; <a href="${mapPath(stateName)}">${esc(stateName)} map</a></p>
   </div>
 </div>`;
   const jsonld = pageJsonLd(meta, [{
@@ -1799,11 +1858,11 @@ ${near.map((c) => `      <li><a href="${cityPath(stateName, c.city)}">${esc(c.ci
 
 /* --- /find/ speciality pages ---------------------------------------------- */
 
-const presentCategories = categories.filter((c) => withFeature(listings, c).length);
+const presentCategories = categories.filter((c) => withFeature(hubListings, c).length);
 
 for (const cat of presentCategories) {
-  const all = rankListings(withFeature(listings, cat));
-  const statesWith = stateNames.map((s) => ({ s, items: rankListings(withFeature(byState.get(s), cat)) })).filter((x) => x.items.length);
+  const all = rankListings(withFeature(hubListings, cat));
+  const statesWith = stateNames.map((s) => ({ s, items: rankListings(withFeature(byState.get(s) || [], cat)) })).filter((x) => x.items.length);
 
   // National page: speciality intro, the top shops nationally, state links.
   const meta = {
@@ -1851,7 +1910,7 @@ ${findGuideLinks(cat.slug)}
       lede: `${n === 1 ? 'The one shop' : `All ${num(n)} shops`} in our ${esc(s)} directory whose Google category or description points to ${esc(cat.short.toLowerCase())}, ranked by weighted rating. ${esc(cat.intro.split('. ')[0])}.`,
       layout: 'wide',
       eyebrow: `${esc(cat.short)} &middot; ${esc(s)}`,
-      feature: featureFigure(photoListing(items) || photoListing(byState.get(s)), `${cat.slug}${s}`),
+      feature: featureFigure(photoListing(items) || photoListing(byState.get(s) || []), `${cat.slug}${s}`),
       noindex: realCount(items) < FIND_STATE_INDEX_MIN,
       schemaType: 'CollectionPage',
       trail: [{ label: 'Find', href: '/find/' }, { label: cat.name, href: findPath(cat) }, { label: s }],
@@ -1877,7 +1936,7 @@ function mapData(items) {
 }
 
 for (const stateName of stateNames) {
-  const items = byState.get(stateName);
+  const items = byState.get(stateName) || [];
   const n = items.length;
   const cities = citiesIn(stateName);
   const meta = {
@@ -1910,23 +1969,23 @@ ${cities.map((c) => `  <section><h3><a href="${cityPath(stateName, c.city)}">${e
 
 function stateGrid(linkFor = statePath) {
   return `<ul class="state-grid">
-${stateNames.map((s) => `  <li><a href="${linkFor(s)}">${esc(s)} <span>${num(byState.get(s).length)}</span></a></li>`).join('\n')}
+${stateNames.map((s) => `  <li><a href="${linkFor(s)}">${esc(s)} <span>${num((byState.get(s) || []).length)}</span></a></li>`).join('\n')}
 </ul>`;
 }
 
 function categoryChips() {
-  return `<ul class="chips chips-lg">${presentCategories.map((c) => `<li><a class="chip" href="${findPath(c)}">${esc(c.short)} <span>${num(withFeature(listings, c).length)}</span></a></li>`).join('')}</ul>`;
+  return `<ul class="chips chips-lg">${presentCategories.map((c) => `<li><a class="chip" href="${findPath(c)}">${esc(c.short)} <span>${num(withFeature(hubListings, c).length)}</span></a></li>`).join('')}</ul>`;
 }
 
 function findIndex() {
   return `<ul class="find-grid">
-${presentCategories.map((c) => `  <li><h2><a href="${findPath(c)}">${esc(c.name)}</a></h2><p>${esc(c.intro.split('. ')[0])}.</p><p class="small">${plural(withFeature(listings, c).length, 'shop', 'shops')} listed</p></li>`).join('\n')}
+${presentCategories.map((c) => `  <li><h2><a href="${findPath(c)}">${esc(c.name)}</a></h2><p>${esc(c.intro.split('. ')[0])}.</p><p class="small">${plural(withFeature(hubListings, c).length, 'shop', 'shops')} listed</p></li>`).join('\n')}
 </ul>`;
 }
 
 function topRatedCards(count = 6) {
-  const pool = rankListings(listings.filter((l) => !l.sample && l.rating)).slice(0, count);
-  const list = pool.length ? pool : rankListings(listings).slice(0, count);
+  const pool = rankListings(hubListings.filter((l) => !l.sample && l.rating)).slice(0, count);
+  const list = pool.length ? pool : rankListings(hubListings).slice(0, count);
   return `<ol class="card-grid">
 ${list.map((l) => `  <li class="card"><a class="card-media" href="${l.url}" tabindex="-1" aria-hidden="true">${listingImage(l, 'card')}</a><div class="card-body"><h3><a href="${l.url}">${esc(l.name)}</a></h3><p class="entry-meta">${ratingHtml(l)}</p><p class="small">${esc(l.city)}, ${esc(l.state)}</p></div></li>`).join('\n')}
 </ol>`;
@@ -1935,14 +1994,14 @@ ${list.map((l) => `  <li class="card"><a class="card-media" href="${l.url}" tabi
 // Hero background: the best-reviewed highly rated shop that has a live
 // photo. Rebuilt with every import, so it rotates as the data changes.
 function heroListing() {
-  const pool = listings.filter((l) => !l.sample && scenePhoto(l) && (l.rating || 0) >= 4.7);
-  return pool.sort((a, b) => (b.reviews || 0) - (a.reviews || 0))[0] || photoListing(rankListings(listings));
+  const pool = hubListings.filter((l) => !l.sample && scenePhoto(l) && (l.rating || 0) >= 4.7);
+  return pool.sort((a, b) => (b.reviews || 0) - (a.reviews || 0))[0] || photoListing(rankListings(hubListings));
 }
 
 function specialityCircles() {
   return `<ul class="circles">
 ${presentCategories.map((c) => {
-    const items = rankListings(withFeature(listings, c));
+    const items = rankListings(withFeature(hubListings, c));
     const l = photoListing(items);
     const img = l ? listingImage(l, 'thumb') : lazyFallbackImg(FALLBACK_IMAGES[seededHash(c.slug) % FALLBACK_IMAGES.length], 320, 220);
     return `  <li><a href="${findPath(c)}"><span class="circle-img">${img}</span><span class="circle-label">${esc(c.short)}</span><span class="circle-count">${plural(items.length, 'shop', 'shops')}</span></a></li>`;
@@ -1951,10 +2010,10 @@ ${presentCategories.map((c) => {
 }
 
 function featuredStates(count = 6) {
-  const top = [...stateNames].sort((a, b) => byState.get(b).length - byState.get(a).length).slice(0, count);
+  const top = [...stateNames].sort((a, b) => (byState.get(b) || []).length - (byState.get(a) || []).length).slice(0, count);
   return `<ul class="tiles">
 ${top.map((st) => {
-    const items = byState.get(st);
+    const items = byState.get(st) || [];
     return `  <li class="tile"><a href="${statePath(st)}">${bgImage(photoListing(items), 900, 600)}<span class="tile-copy"><span class="tile-kicker">${plural(items.length, 'shop', 'shops')}</span><span class="tile-title">${esc(st)}</span><span class="tile-cta">Explore the list</span></span></a></li>`;
   }).join('\n')}
 </ul>`;
@@ -2082,17 +2141,17 @@ for (const page of staticPages) {
 mkdirSync(join(DIST, 'data'), { recursive: true });
 writeFileSync(
   join(DIST, 'data/near-me.json'),
-  JSON.stringify(listings.map((l) => [l.name, l.url, Math.round(l.lat * 1e4) / 1e4, Math.round(l.lng * 1e4) / 1e4, l.city, l.stateCode, l.rating || 0, l.reviews || 0]))
+  JSON.stringify(hubListings.map((l) => [l.name, l.url, Math.round(l.lat * 1e4) / 1e4, Math.round(l.lng * 1e4) / 1e4, l.city, l.stateCode, l.rating || 0, l.reviews || 0]))
 );
 writeFileSync(
   join(DIST, 'data/search-index.json'),
   JSON.stringify([
-    ...stateNames.map((s) => ({ t: 'State', n: s, p: `${num(byState.get(s).length)} shops`, u: statePath(s) })),
+    ...stateNames.map((s) => ({ t: 'State', n: s, p: `${num((byState.get(s) || []).length)} shops`, u: statePath(s) })),
     ...[...byCity].map(([k, items]) => ({ t: 'City', n: k.split('|')[1], p: `${k.split('|')[0]}, ${num(items.length)} shops`, u: cityPath(...k.split('|')) })),
     ...presentCategories.map((c) => ({ t: 'Speciality', n: c.name, p: 'All states', u: findPath(c) })),
     ...posts.map((p) => ({ t: 'Guide', n: p.meta.h1 || p.meta.title, p: 'Blog', u: p.meta.path })),
     ...listiclePosts.map((p) => ({ t: 'Guide', n: p.h1, p: `Blog, ${p.stateName}`, u: p.path })),
-    ...rankListings(listings).map((l) => ({ t: 'Shop', n: l.name, p: `${l.city}, ${l.stateCode}`, u: l.url })),
+    ...rankListings(hubListings).map((l) => ({ t: 'Shop', n: l.name, p: `${l.city}, ${l.stateCode}`, u: l.url })),
   ])
 );
 
@@ -2132,7 +2191,8 @@ writeFileSync(
 writeFileSync(join(DIST, 'data/page-report.json'), JSON.stringify(pageReport));
 
 console.log(`Built ${pageReport.length} pages (${sitemapEntries.length} indexable, in sitemap.xml)`);
-console.log(`  listings: ${listings.length} (${sampleCount} placeholder), states: ${stateNames.length}, cities: ${byCity.size}, posts: ${posts.length} guides + ${listiclePosts.length} state lists, specialities: ${presentCategories.length}`);
+console.log(`  listings: ${listings.length} (${sampleCount} placeholder, ${retailerListings.length} general retailers noindex), hub shops: ${hubListings.length}, states: ${stateNames.length}, cities: ${byCityAll.size}, posts: ${posts.length} guides + ${listiclePosts.length} state lists, specialities: ${presentCategories.length}`);
 if (sampleCount) console.log(`  note: ${sampleCount} placeholder listings are noindex and excluded from sitemap.xml`);
+if (retailerListings.length) console.log(`  note: ${retailerListings.length} general retailers are noindex, omitted from hubs and sitemap.xml`);
 if (expiredPhotoCount) console.log(`  warning: ${expiredPhotoCount} Google photo URLs are older than ${PHOTO_MAX_AGE_DAYS} days and were replaced with local fallbacks. Re-import to refresh them.`);
 console.log(`Output: ${DIST}`);

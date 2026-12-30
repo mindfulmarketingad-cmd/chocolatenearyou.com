@@ -105,6 +105,30 @@ for (const m of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)) {
   else if (/<meta name="robots" content="noindex/.test(readFileSync(page, 'utf8'))) errors.push(`sitemap lists noindex page ${path}`);
 }
 
+const retailerName = /\b(five below|dollar tree|walmart bakery|popshelf)\b/i;
+let aboutCount = 0;
+for (const file of files) {
+  const rel = file.slice(DIST.length);
+  const html = readFileSync(file, 'utf8');
+  const about = html.match(/<p class="listing-about">([\s\S]*?)<\/p>/);
+  if (about) {
+    aboutCount++;
+    const text = about[1].replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+    const words = text.split(/\s+/).filter(Boolean).length;
+    if (words < 80 || words > 150) errors.push(`${rel}: listing-about is ${words} words`);
+  }
+  if (retailerName.test(html.match(/<h1>([^<]*)<\/h1>/)?.[1] || '') && /listing-page/.test(html)) {
+    if (!/<meta name="robots" content="noindex, follow">/.test(html)) errors.push(`${rel}: general retailer listing is not noindex`);
+  }
+}
+if (!aboutCount) errors.push('no generated listing-about paragraphs found');
+
+const texas = existsSync(join(DIST, 'states/texas/index.html')) ? readFileSync(join(DIST, 'states/texas/index.html'), 'utf8') : '';
+if (texas && retailerName.test(texas)) errors.push('Texas hub still mentions a general retailer');
+for (const m of sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+  if (retailerName.test(m[1])) errors.push(`sitemap lists retailer URL ${m[1]}`);
+}
+
 console.log(`Checked ${files.length} HTML files and ${links} internal links.`);
 for (const w of warn) console.log(`warning: ${w}`);
 if (errors.length) {
